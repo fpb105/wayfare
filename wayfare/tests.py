@@ -378,6 +378,32 @@ class FlightResultsTests(TestCase):
         self.assertNotIn("times", legs[1])
         self.assertEqual(legs[2]["times"], "5,20")
 
+    @patch("wayfare.views.requests.get")
+    def test_entries_with_departure_token_get_select_params_as_plain_strings(self, mock_get):
+        # Regression test: select_params used to carry the raw `date` objects
+        # from cleaned form data, which blew up when saving results to the
+        # JSONField ("Object of type date is not JSON serializable").
+        mock_get.return_value = _mock_serpapi_response(
+            best=[{"price": 100, "departure_token": "tok456"}]
+        )
+        return_date = self.outbound_date + timedelta(days=10)
+
+        response = self.client.get(reverse("results"), {
+            "type": "1",
+            "departure_id": "LAX",
+            "arrival_id": "JFK",
+            "travel_class": "1",
+            "outbound_date": self.outbound_date.isoformat(),
+            "return_date": return_date.isoformat(),
+        })
+
+        self.assertEqual(response.status_code, 200)
+        stored = FlightQuery.objects.get()
+        entry = stored.results[0][0]
+        self.assertEqual(entry["departure_token"], "tok456")
+        self.assertEqual(entry["select_params"]["outbound_date"], self.outbound_date.isoformat())
+        self.assertEqual(entry["select_params"]["return_date"], return_date.isoformat())
+
     def test_invalid_trip_type_returns_400(self):
         response = self.client.get(reverse("results"), {"type": "9"})
         self.assertEqual(response.status_code, 400)
@@ -398,6 +424,82 @@ class FlightResultsTests(TestCase):
     def test_results_view_requires_login(self):
         self.client.logout()
         response = self.client.get(reverse("results"), self._one_way_params())
+        self.assertEqual(response.status_code, 302)
+
+
+@override_settings(SERPAPI_KEY=FAKE_SERPAPI_KEY)
+class FlightSelectTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="selector", email="selector@example.com", password="test-password"
+        )
+        self.client.login(email="selector@example.com", password="test-password")
+
+    def test_missing_departure_token_returns_400(self):
+        response = self.client.post(reverse("flight_select"), {})
+        self.assertEqual(response.status_code, 400)
+
+    def test_departure_token_is_only_read_from_post_not_get(self):
+        response = self.client.get(reverse("flight_select"), {"departure_token": "tok123"})
+        self.assertEqual(response.status_code, 400)
+
+    @patch("wayfare.views.requests.get")
+    def test_select_passes_token_and_passthrough_params_to_serpapi(self, mock_get):
+        mock_get.return_value = _mock_serpapi_response(best=[{"price": 200}])
+
+        response = self.client.post(reverse("flight_select"), {
+            "departure_token": "tok123",
+            "outbound_date": "2027-02-01",
+            "type": "1",
+            "depth": "1",
+        })
+
+        self.assertEqual(response.status_code, 200)
+        sent_params = mock_get.call_args.kwargs["params"]
+        self.assertEqual(sent_params["departure_token"], "tok123")
+        self.assertEqual(sent_params["outbound_date"], "2027-02-01")
+        self.assertEqual(sent_params["type"], "1")
+
+    @patch("wayfare.views.requests.get")
+    def test_select_renders_the_next_column_at_incremented_depth(self, mock_get):
+        mock_get.return_value = _mock_serpapi_response(best=[{"price": 200}])
+
+        response = self.client.post(reverse("flight_select"), {
+            "departure_token": "tok123",
+            "depth": "1",
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('id="flight-rest-2"', response.content.decode())
+
+    @patch("wayfare.views.requests.get")
+    def test_select_defaults_depth_to_one_when_not_given(self, mock_get):
+        mock_get.return_value = _mock_serpapi_response(best=[{"price": 200}])
+
+        response = self.client.post(reverse("flight_select"), {"departure_token": "tok123"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('id="flight-rest-2"', response.content.decode())
+
+    @patch("wayfare.views.requests.get")
+    def test_select_further_departure_token_can_chain_to_a_third_column(self, mock_get):
+        mock_get.return_value = _mock_serpapi_response(
+            best=[{"price": 50, "departure_token": "tok789"}]
+        )
+
+        response = self.client.post(reverse("flight_select"), {
+            "departure_token": "tok123",
+            "depth": "2",
+        })
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn('id="flight-rest-3"', content)
+        self.assertIn('name="departure_token" value="tok789"', content)
+
+    def test_select_view_requires_login(self):
+        self.client.logout()
+        response = self.client.post(reverse("flight_select"), {"departure_token": "tok123"})
         self.assertEqual(response.status_code, 302)
 
 
