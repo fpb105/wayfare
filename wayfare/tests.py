@@ -334,33 +334,49 @@ class FlightResultsTests(TestCase):
         self.assertEqual(FlightQuery.objects.count(), 2)
 
     @patch("wayfare.views.requests.get")
-    def test_multi_city_chains_legs_and_stores_one_row_with_all_legs(self, mock_get):
+    def test_multi_city_makes_one_serpapi_call_with_multi_city_json(self, mock_get):
         mock_get.return_value = _mock_serpapi_response(best=[{"price": 50}])
+        leg2_date = self.outbound_date + timedelta(days=2)
+        leg3_date = self.outbound_date + timedelta(days=5)
         params = {
             "type": "3",
             "departure_id": "LAX",
             "travel_class": "1",
             "outbound_date": self.outbound_date.isoformat(),
             "amount_of_stops": "2",
+            "return_time_range": "5,20",
             "form-TOTAL_FORMS": "2",
             "form-INITIAL_FORMS": "0",
             "form-0-stop_id": "JFK",
-            "form-0-days_at_stop": "2",
+            "form-0-outbound_date": leg2_date.isoformat(),
+            "form-0-outbound_time_range": "4,18",
             "form-1-stop_id": "MIA",
-            "form-1-days_at_stop": "3",
+            "form-1-outbound_date": leg3_date.isoformat(),
         }
 
         response = self.client.get(reverse("results"), params)
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(mock_get.call_count, 3)  # 2 stop legs + the leg home
+        self.assertEqual(mock_get.call_count, 1)
         stored = FlightQuery.objects.get()
-        self.assertEqual(len(stored.results), 3)
+        self.assertEqual(len(stored.results), 1)
 
-        departure_ids = [c.kwargs["params"]["departure_id"] for c in mock_get.call_args_list]
-        arrival_ids = [c.kwargs["params"]["arrival_id"] for c in mock_get.call_args_list]
-        self.assertEqual(departure_ids, ["LAX", "JFK", "MIA"])
-        self.assertEqual(arrival_ids, ["JFK", "MIA", "LAX"])
+        sent_params = mock_get.call_args.kwargs["params"]
+        self.assertEqual(sent_params["type"], "3")
+        self.assertNotIn("outbound_date", sent_params)
+
+        legs = json.loads(sent_params["multi_city_json"])
+        self.assertEqual(
+            [(leg["departure_id"], leg["arrival_id"]) for leg in legs],
+            [("LAX", "JFK"), ("JFK", "MIA"), ("MIA", "LAX")],
+        )
+        self.assertEqual(legs[0]["date"], self.outbound_date.isoformat())
+        self.assertEqual(legs[1]["date"], leg2_date.isoformat())
+        self.assertEqual(legs[2]["date"], leg3_date.isoformat())
+
+        self.assertEqual(legs[0]["times"], "4,18")
+        self.assertNotIn("times", legs[1])
+        self.assertEqual(legs[2]["times"], "5,20")
 
     def test_invalid_trip_type_returns_400(self):
         response = self.client.get(reverse("results"), {"type": "9"})

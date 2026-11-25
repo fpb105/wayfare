@@ -1,0 +1,31 @@
+{% for entry in entries %}
+  {% if entry.select_params %}
+    <form hx-post="{% url 'flight_select' %}" hx-target="#flight-rest-{{ depth }}" hx-swap="innerHTML" hx-indicator="#flight-rest-{{ depth }}" class="mb-2">
+      {% csrf_token %}
+      {% for key, value in entry.select_params.items %}
+        <input type="hidden" name="{{ key }}" value="{{ value }}">
+      {% endfor %}
+      <input type="hidden" name="departure_token" value="{{ entry.departure_token }}">
+      <input type="hidden" name="depth" value="{{ depth }}">
+      <button type="submit" class="card w-100 text-start border p-0 flight_s" onclick="selectFlightBox(this)">
+        <div class="card-body">
+          £{{ entry.price }} — {{ entry.total_duration }} min
+          {% for leg in entry.flights %}
+            <div>{{ leg.departure_airport.id }} → {{ leg.arrival_airport.id }} ({{ leg.airline }})</div>
+          {% endfor %}
+        </div>
+      </button>
+    </form>
+  {% else %}
+    <div class="card mb-2 flight_s" onclick="selectFlightBox(this)">
+      <div class="card-body">
+        £{{ entry.price }} — {{ entry.total_duration }} min
+        {% for leg in entry.flights %}
+          <div>{{ leg.departure_airport.id }} → {{ leg.arrival_airport.id }} ({{ leg.airline }})</div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+{% empty %}
+  <p>No flights found.</p>
+{% endfor %}

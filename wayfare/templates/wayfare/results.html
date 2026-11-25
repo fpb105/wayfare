@@ -8,26 +8,24 @@
 {% endif %}
 
 <div class="container-fluid">
-  <div class="row flex-nowrap overflow-x-auto" style="overflow-y: visible;">
-    {% for entries in flights %}
-      <div class="col-10 col-md-4" style="max-height: 70vh; overflow-y: auto;">
-        <h5>Leg {{ forloop.counter }}</h5>
-        <ul class="list-group">
-          {% for entry in entries %}
-            <li class="list-group-item">
-              £{{ entry.price }} — {{ entry.total_duration }} min
-              {% for leg in entry.flights %}
-                <div>{{ leg.departure_airport.id }} → {{ leg.arrival_airport.id }} ({{ leg.airline }})</div>
-              {% endfor %}
-            </li>
-          {% empty %}
-            <li class="list-group-item">No flights found.</li>
-          {% endfor %}
-        </ul>
-      </div>
-    {% empty %}
-      <p>No flights to show yet.</p>
-    {% endfor %}
+  <div id="columns-row" class="d-flex flex-nowrap overflow-x-auto">
+    {% include "wayfare/_flight_column.html" with entries=flights.0 depth=1 %}
   </div>
 </div>
+
+<style>
+  .flight_s { cursor: pointer; }
+  .flight_s.selected { background-color: #d4edda; border-color: #28a745; }
+</style>
+<script>
+  function selectFlightBox(card) {
+    const list = card.closest(".flight-box-list");
+    if (list) {
+      list.querySelectorAll(".flight_s.selected").forEach(function (c) {
+        c.classList.remove("selected");
+      });
+    }
+    card.classList.add("selected");
+  }
+</script>
 {% endblock %}

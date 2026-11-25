@@ -1,3 +1,4 @@
+import logging
 import requests
 import re
 import json
@@ -10,11 +11,13 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.http import HttpResponseBadRequest, JsonResponse
-from datetime import date, timedelta
+from datetime import date
 from django.core.cache import caches
 
 from .forms import *
 from .models import Profile, Intrests, City, Airport, FlightQuery
+
+logger = logging.getLogger(__name__)
 
 CHAT_MODEL = "qwen2.5:7b"
 CHAT_MAX_HIDDEN_STEPS = 10
@@ -109,6 +112,23 @@ def flight_search(request):
         "formset": formset,
     })
 
+SERPAPI_PASSTHROUGH_KEYS = (
+    "type", "departure_id", "arrival_id", "travel_class",
+    "outbound_date", "return_date", "stops", "outbound_times",
+    "return_times", "layover_duration", "multi_city_json",
+)
+
+def _serpapi_search(params):
+    response = requests.get("https://serpapi.com/search", params=params, timeout=30)
+    response.raise_for_status()
+    result = response.json()
+    return result.get("best_flights", []) + result.get("other_flights", [])
+
+def _annotate_select_links(entries, current_params):
+    for entry in entries:
+        if entry.get("departure_token"):
+            entry["select_params"] = current_params
+
 @login_required
 def flight_results(request):
     FlightQuery.objects.filter(date_till_expire__lt=date.today()).delete()
@@ -144,86 +164,121 @@ def flight_results(request):
         if cached:
             flights = cached.results
             return render(request, "wayfare/results.html", {"flights": flights})
+
+        if trip_type == "2":
+            params = {
+                "engine": "google_flights",
+                "deep_search": True,
+                "api_key": settings.SERPAPI_KEY,
+                "type": trip_type,
+                "departure_id": data["departure_id"],
+                "outbound_date": data["outbound_date"],
+                "travel_class": data["travel_class"],
+                "arrival_id": data["arrival_id"],
+                "stops": data["layovers"],
+                "outbound_times": data["outbound_time_range"],
+                "layover_duration": data["layover_duration"],
+            }
+
+        elif trip_type == "1":
+            params = {
+                "engine": "google_flights",
+                "deep_search": True,
+                "api_key": settings.SERPAPI_KEY,
+                "type": trip_type,
+                "departure_id": data["departure_id"],
+                "outbound_date": data["outbound_date"],
+                "travel_class": data["travel_class"],
+                "arrival_id": data["arrival_id"],
+                "stops": data["layovers"],
+                "outbound_times": data["outbound_time_range"],
+                "layover_duration": data["layover_duration"],
+                "return_date": data["return_date"],
+                "return_times": data["return_time_range"],
+            }
+
         else:
-            params_list = []
+            current_departure = data["departure_id"]
+            current_date = data["outbound_date"]
+            legs = []
 
-            if trip_type == "2":
-                params_list.append({
-                    "engine": "google_flights",
-                    "deep_search": True,
-                    "api_key": settings.SERPAPI_KEY,
-                    "type": trip_type,
-                    "departure_id": data["departure_id"],
-                    "outbound_date": data["outbound_date"],
-                    "travel_class": data["travel_class"],
-                    "arrival_id": data["arrival_id"],
-                    "stops": data["layovers"],
-                    "outbound_times": data["outbound_time_range"],
-                    "layover_duration": data["layover_duration"],
-                })
-
-            elif trip_type == "1":
-                params_list.append({
-                    "engine": "google_flights",
-                    "deep_search": True,
-                    "api_key": settings.SERPAPI_KEY,
-                    "type": trip_type,
-                    "departure_id": data["departure_id"],
-                    "outbound_date": data["outbound_date"],
-                    "travel_class": data["travel_class"],
-                    "arrival_id": data["arrival_id"],
-                    "stops": data["layovers"],
-                    "outbound_times": data["outbound_time_range"],
-                    "layover_duration": data["layover_duration"],
-                    "return_date": data["return_date"],
-                    "return_times": data["return_time_range"],
-                })
-
-            elif trip_type == "3":
-                current_departure = data["departure_id"]
-                current_date = data["outbound_date"]
-
-                for i in range(int(data["amount_of_stops"])):
-                    stop = stops[i + 1]
-                    params_list.append({
-                        "engine": "google_flights",
-                        "deep_search": True,
-                        "api_key": settings.SERPAPI_KEY,
-                        "type": "2",
-                        "travel_class": data["travel_class"],
-                        "departure_id": current_departure,
-                        "arrival_id": stop["stop_id"],
-                        "outbound_date": current_date.isoformat(),
-                        "outbound_times": stop["outbound_time_range"],
-                    })
-                    current_departure = stop["stop_id"]
-                    current_date += timedelta(days=stop["days_at_stop"])
-
-                params_list.append({
-                    "engine": "google_flights",
-                    "deep_search": True,
-                    "api_key": settings.SERPAPI_KEY,
-                    "type": "2",
-                    "travel_class": data["travel_class"],
+            for i in range(int(data["amount_of_stops"])):
+                stop = stops[i + 1]
+                leg = {
                     "departure_id": current_departure,
-                    "arrival_id": data["departure_id"],
-                    "outbound_date": current_date.isoformat(),
-                })
+                    "arrival_id": stop["stop_id"],
+                    "date": current_date.isoformat(),
+                }
+                if stop["outbound_time_range"]:
+                    leg["times"] = stop["outbound_time_range"]
+                legs.append(leg)
+                current_departure = stop["stop_id"]
+                current_date = stop["outbound_date"]
 
-            flights = []
-            for params in params_list:
-                response = requests.get("https://serpapi.com/search", params=params, timeout=30)
-                response.raise_for_status()
-                result = response.json()
-                flights.append(result.get("best_flights", []) + result.get("other_flights", []))
+            final_leg = {
+                "departure_id": current_departure,
+                "arrival_id": data["departure_id"],
+                "date": current_date.isoformat(),
+            }
+            if data["return_time_range"]:
+                final_leg["times"] = data["return_time_range"]
+            legs.append(final_leg)
 
-            FlightQuery.objects.create(
-                params=query_key,
-                results=flights,
-                date_till_expire=data["outbound_date"],
-            )
-            return render(request, "wayfare/results.html", {"flights": flights})
-    except:
+            params = {
+                "engine": "google_flights",
+                "deep_search": True,
+                "api_key": settings.SERPAPI_KEY,
+                "type": "3",
+                "travel_class": data["travel_class"],
+                "multi_city_json": json.dumps(legs),
+            }
+
+        entries = _serpapi_search(params)
+        current_params = {
+            k: (v.isoformat() if hasattr(v, "isoformat") else v)
+            for k, v in params.items() if k not in ("engine", "deep_search", "api_key")
+        }
+        _annotate_select_links(entries, current_params)
+        flights = [entries]
+
+        FlightQuery.objects.create(
+            params=query_key,
+            results=flights,
+            date_till_expire=data["outbound_date"],
+        )
+        return render(request, "wayfare/results.html", {"flights": flights})
+    except Exception:
+        logger.exception("flight_results failed")
+        return HttpResponseBadRequest("Something went wrong!")
+
+@login_required
+def flight_select(request):
+    departure_token = request.POST.get("departure_token")
+    if not departure_token:
+        return HttpResponseBadRequest("Missing departure_token")
+
+    try:
+        depth = int(request.POST.get("depth", 1))
+        params = {
+            "engine": "google_flights",
+            "deep_search": True,
+            "api_key": settings.SERPAPI_KEY,
+            "departure_token": departure_token,
+        }
+        for key in SERPAPI_PASSTHROUGH_KEYS:
+            value = request.POST.get(key)
+            if value is not None:
+                params[key] = value
+
+        entries = _serpapi_search(params)
+        current_params = {
+            k: v for k, v in params.items()
+            if k not in ("engine", "deep_search", "api_key", "departure_token")
+        }
+        _annotate_select_links(entries, current_params)
+        return render(request, "wayfare/_flight_column.html", {"entries": entries, "depth": depth + 1})
+    except Exception:
+        logger.exception("flight_select failed")
         return HttpResponseBadRequest("Something went wrong!")
 
 @login_required

@@ -16,4 +16,5 @@ urlpatterns = [
     path("chat/reply", views.chat_reply, name="chat_reply"),
     path("search", views.flight_search, name="search"),
     path("results", views.flight_results, name="results"),
+    path("results/select", views.flight_select, name="flight_select"),
 ]

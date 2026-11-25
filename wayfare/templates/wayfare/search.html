@@ -62,6 +62,8 @@
         <small>{{ multi_form.outbound_date.help_text }}</small> {{ multi_form.outbound_date.errors }}</p>
       <p>{{ multi_form.amount_of_stops.label_tag }} {{ multi_form.amount_of_stops }}
         <small>{{ multi_form.amount_of_stops.help_text }}</small> {{ multi_form.amount_of_stops.errors }}</p>
+      <p>{{ multi_form.return_time_range.label_tag }} {{ multi_form.return_time_range }}
+        <small>{{ multi_form.return_time_range.help_text }}</small> {{ multi_form.return_time_range.errors }}</p>
 
       {{ formset.management_form }}
       <div id="stops-container">
@@ -69,7 +71,7 @@
           <div class="stop-row">
             {{ stop_form.stop_id.label_tag }} {{ stop_form.stop_id }}
             <div class="departure-results"></div>
-            {{ stop_form.days_at_stop.label_tag }} {{ stop_form.days_at_stop }}
+            {{ stop_form.outbound_date.label_tag }} {{ stop_form.outbound_date }}
             {{ stop_form.outbound_time_range.label_tag }} {{ stop_form.outbound_time_range }}
           </div>
         {% endfor %}
@@ -78,7 +80,7 @@
         <div class="stop-row">
           {{ formset.empty_form.stop_id.label_tag }} {{ formset.empty_form.stop_id }}
           <div class="departure-results"></div>
-          {{ formset.empty_form.days_at_stop.label_tag }} {{ formset.empty_form.days_at_stop }}
+          {{ formset.empty_form.outbound_date.label_tag }} {{ formset.empty_form.outbound_date }}
           {{ formset.empty_form.outbound_time_range.label_tag }} {{ formset.empty_form.outbound_time_range }}
         </div>
       </template>

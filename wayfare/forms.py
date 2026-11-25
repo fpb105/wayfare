@@ -188,24 +188,29 @@ class MultiCityMainForm(forms.Form):
         label="Amount of stops",
         help_text="how many stops you want",
     )
+    return_time_range = forms.CharField(
+        required=False,
+        label="Return time range",
+        help_text="24h range as start,end, e.g. 4,18 for 4AM-6PM. For the flight home.",
+    )
 
 class MultiCityInfo(forms.Form):
     # --- Multi-City ---
     #because i hate how everyone does it.
     stop_id = forms.CharField(
-        required=True, 
-        label="From: ", 
+        required=True,
+        label="From: ",
         help_text="Departure airport",
         widget=forms.TextInput(attrs={
         "hx-get": "/api/airports/search",
         "hx-trigger": "keyup changed delay:300ms",
         "hx-target": "next .departure-results",
     }))
-    days_at_stop = forms.IntegerField(
+    outbound_date = forms.DateField(
         required=True,
-        label="Full days at stop (day you land is day 0)",
-        min_value=1,
-        max_value=5,
+        label="Departure date for the next leg",
+        input_formats=["%Y-%m-%d"],
+        help_text="YYYY-MM-DD eg. 2000-04-06",
     )
     outbound_time_range = forms.CharField(
         required=False,
