@@ -7,7 +7,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from .models import Airport, City, FlightQuery, Intrests, Profile
+from .models import Airport, City, Intrests, Profile
 from . import views as wayfare_views
 
 FAKE_SERPAPI_KEY = "fake-test-key"
@@ -298,20 +298,19 @@ class FlightResultsTests(TestCase):
         return params
 
     @patch("wayfare.views.requests.get")
-    def test_search_hits_serpapi_and_stores_result_in_db(self, mock_get):
+    def test_search_hits_serpapi_and_renders_results(self, mock_get):
         mock_get.return_value = _mock_serpapi_response(best=[{"price": 100}])
 
         response = self.client.get(reverse("results"), self._one_way_params())
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(mock_get.call_count, 1)
-        self.assertEqual(FlightQuery.objects.count(), 1)
-        stored = FlightQuery.objects.get()
-        self.assertEqual(stored.results, [[{"price": 100}]])
-        self.assertEqual(stored.date_till_expire, self.outbound_date)
+        self.assertIn("100", response.content.decode())
 
     @patch("wayfare.views.requests.get")
-    def test_repeat_search_reuses_db_row_instead_of_calling_serpapi_again(self, mock_get):
+    def test_repeat_search_hits_serpapi_again_every_time(self, mock_get):
+        # There's no caching: prices change too often for a stale search to
+        # be reused, so a repeat search always calls SerpAPI again.
         mock_get.return_value = _mock_serpapi_response(best=[{"price": 100}])
         params = self._one_way_params()
 
@@ -320,18 +319,7 @@ class FlightResultsTests(TestCase):
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(mock_get.call_count, 1)
-        self.assertEqual(FlightQuery.objects.count(), 1)
-
-    @patch("wayfare.views.requests.get")
-    def test_different_search_params_create_separate_db_rows(self, mock_get):
-        mock_get.return_value = _mock_serpapi_response(best=[{"price": 100}])
-
-        self.client.get(reverse("results"), self._one_way_params())
-        self.client.get(reverse("results"), self._one_way_params(arrival_id="ORD"))
-
         self.assertEqual(mock_get.call_count, 2)
-        self.assertEqual(FlightQuery.objects.count(), 2)
 
     @patch("wayfare.views.requests.get")
     def test_multi_city_makes_one_serpapi_call_with_multi_city_json(self, mock_get):
@@ -358,8 +346,6 @@ class FlightResultsTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(mock_get.call_count, 1)
-        stored = FlightQuery.objects.get()
-        self.assertEqual(len(stored.results), 1)
 
         sent_params = mock_get.call_args.kwargs["params"]
         self.assertEqual(sent_params["type"], "3")
@@ -379,10 +365,10 @@ class FlightResultsTests(TestCase):
         self.assertEqual(legs[2]["times"], "5,20")
 
     @patch("wayfare.views.requests.get")
-    def test_entries_with_departure_token_get_select_params_as_plain_strings(self, mock_get):
+    def test_entries_with_departure_token_render_select_params_as_plain_strings(self, mock_get):
         # Regression test: select_params used to carry the raw `date` objects
-        # from cleaned form data, which blew up when saving results to the
-        # JSONField ("Object of type date is not JSON serializable").
+        # from cleaned form data, which blew up as soon as anything tried to
+        # serialize them (e.g. the old results cache's JSONField).
         mock_get.return_value = _mock_serpapi_response(
             best=[{"price": 100, "departure_token": "tok456"}]
         )
@@ -398,11 +384,10 @@ class FlightResultsTests(TestCase):
         })
 
         self.assertEqual(response.status_code, 200)
-        stored = FlightQuery.objects.get()
-        entry = stored.results[0][0]
-        self.assertEqual(entry["departure_token"], "tok456")
-        self.assertEqual(entry["select_params"]["outbound_date"], self.outbound_date.isoformat())
-        self.assertEqual(entry["select_params"]["return_date"], return_date.isoformat())
+        content = response.content.decode()
+        self.assertIn('name="departure_token" value="tok456"', content)
+        self.assertIn(f'name="outbound_date" value="{self.outbound_date.isoformat()}"', content)
+        self.assertIn(f'name="return_date" value="{return_date.isoformat()}"', content)
 
     def test_invalid_trip_type_returns_400(self):
         response = self.client.get(reverse("results"), {"type": "9"})
@@ -413,13 +398,12 @@ class FlightResultsTests(TestCase):
         self.assertEqual(response.status_code, 400)
 
     @patch("wayfare.views.requests.get")
-    def test_serpapi_failure_is_caught_and_returns_400_without_storing_anything(self, mock_get):
+    def test_serpapi_failure_is_caught_and_returns_400(self, mock_get):
         mock_get.side_effect = Exception("serpapi is down")
 
         response = self.client.get(reverse("results"), self._one_way_params())
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(FlightQuery.objects.count(), 0)
 
     def test_results_view_requires_login(self):
         self.client.logout()
@@ -503,47 +487,3 @@ class FlightSelectTests(TestCase):
         self.assertEqual(response.status_code, 302)
 
 
-@override_settings(SERPAPI_KEY=FAKE_SERPAPI_KEY)
-class FlightQueryExpiryCleanupTests(TestCase):
-    """The view deletes rows past date_till_expire on every hit — it's a DB table, not an actual cache."""
-
-    def setUp(self):
-        self.user = get_user_model().objects.create_user(
-            username="cleaner", email="cleaner@example.com", password="test-password"
-        )
-        self.client.login(email="cleaner@example.com", password="test-password")
-
-    def _create_flight_query(self, date_till_expire, params="irrelevant"):
-        return FlightQuery.objects.create(params=params, results=[], date_till_expire=date_till_expire)
-
-    @patch("wayfare.views.requests.get")
-    def test_expired_rows_are_deleted_when_the_view_is_hit(self, mock_get):
-        mock_get.return_value = _mock_serpapi_response()
-        expired = self._create_flight_query(date.today() - timedelta(days=1))
-
-        self.client.get(reverse("results"), {
-            "type": "2", "departure_id": "LAX", "arrival_id": "JFK",
-            "travel_class": "1", "outbound_date": (date.today() + timedelta(days=5)).isoformat(),
-        })
-
-        self.assertFalse(FlightQuery.objects.filter(pk=expired.pk).exists())
-
-    @patch("wayfare.views.requests.get")
-    def test_rows_not_yet_expired_are_kept(self, mock_get):
-        mock_get.return_value = _mock_serpapi_response()
-        still_valid = self._create_flight_query(date.today())
-
-        self.client.get(reverse("results"), {
-            "type": "2", "departure_id": "LAX", "arrival_id": "JFK",
-            "travel_class": "1", "outbound_date": (date.today() + timedelta(days=5)).isoformat(),
-        })
-
-        self.assertTrue(FlightQuery.objects.filter(pk=still_valid.pk).exists())
-
-    def test_cleanup_runs_even_when_the_request_itself_is_invalid(self):
-        expired = self._create_flight_query(date.today() - timedelta(days=1))
-
-        response = self.client.get(reverse("results"), {"type": "nope"})
-
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(FlightQuery.objects.filter(pk=expired.pk).exists())

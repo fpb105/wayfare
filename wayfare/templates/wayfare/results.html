@@ -27,5 +27,25 @@
     }
     card.classList.add("selected");
   }
+
+  function submitFlightBox(event) {
+    event.preventDefault();
+    const form = event.target;
+    const target = document.getElementById(form.dataset.target);
+
+    target.innerHTML = '<div class="flex-shrink-0 text-muted" style="width: 320px;">Loading…</div>';
+
+    fetch(form.action, {
+      method: "POST",
+      body: new FormData(form),
+    })
+      .then(function (response) { return response.text(); })
+      .then(function (html) { target.innerHTML = html; })
+      .catch(function () {
+        target.innerHTML = '<p class="text-danger">Something went wrong.</p>';
+      });
+
+    return false;
+  }
 </script>
 {% endblock %}

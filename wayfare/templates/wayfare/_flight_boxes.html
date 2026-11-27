@@ -1,6 +1,6 @@
 {% for entry in entries %}
   {% if entry.departure_token %}
-    <form hx-post="{% url 'flight_select' %}" hx-target="#flight-rest-{{ depth }}" hx-swap="innerHTML" hx-indicator="#flight-rest-{{ depth }}" class="mb-2">
+    <form action="{% url 'flight_select' %}" method="post" data-target="flight-rest-{{ depth }}" onsubmit="return submitFlightBox(event)" class="mb-2">
       {% csrf_token %}
       {% for key, value in entry.select_params.items %}
         <input type="hidden" name="{{ key }}" value="{{ value }}">

@@ -11,11 +11,10 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.http import HttpResponseBadRequest, JsonResponse
-from datetime import date
 from django.core.cache import caches
 
 from .forms import *
-from .models import Profile, Intrests, City, Airport, FlightQuery
+from .models import Profile, Intrests, City, Airport
 
 logger = logging.getLogger(__name__)
 
@@ -118,20 +117,23 @@ SERPAPI_PASSTHROUGH_KEYS = (
     "return_times", "layover_duration", "multi_city_json",
 )
 
-def _serpapi_search(params):
+def _serpapi_search(params, keys=("best_flights", "other_flights")):
     response = requests.get("https://serpapi.com/search", params=params, timeout=30)
     response.raise_for_status()
     result = response.json()
-    return result.get("best_flights", []) + result.get("other_flights", [])
+    entries = []
+    for key in keys:
+        entries += result.get(key, [])
+    return entries
 
 def _annotate_select_links(entries, current_params):
     for entry in entries:
         if entry.get("departure_token"):
             entry["select_params"] = current_params
 
+
 @login_required
 def flight_results(request):
-    FlightQuery.objects.filter(date_till_expire__lt=date.today()).delete()
     try:
         trip_type = request.GET.get("type")
 
@@ -152,18 +154,6 @@ def flight_results(request):
             if not formset.is_valid():
                 return HttpResponseBadRequest("Invalid stop parameters")
             stops = {i + 1: f.cleaned_data for i, f in enumerate(formset.forms)}
-
-        query_data = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in data.items()}
-        for i, stop in stops.items():
-            for k, v in stop.items():
-                query_data[f"stop_{i}_{k}"] = v.isoformat() if hasattr(v, "isoformat") else v
-        query_key = urlencode(sorted(query_data.items()))
-
-        cached = FlightQuery.objects.filter(params=query_key, date_till_expire__gte=date.today()).first()
-
-        if cached:
-            flights = cached.results
-            return render(request, "wayfare/results.html", {"flights": flights})
 
         if trip_type == "2":
             params = {
@@ -241,11 +231,6 @@ def flight_results(request):
         _annotate_select_links(entries, current_params)
         flights = [entries]
 
-        FlightQuery.objects.create(
-            params=query_key,
-            results=flights,
-            date_till_expire=data["outbound_date"],
-        )
         return render(request, "wayfare/results.html", {"flights": flights})
     except Exception:
         logger.exception("flight_results failed")
