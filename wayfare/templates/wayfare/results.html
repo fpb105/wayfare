@@ -9,7 +9,12 @@
 
 <div class="container-fluid">
   <div id="columns-row" class="d-flex flex-nowrap overflow-x-auto">
-    {% include "wayfare/_flight_column.html" with entries=flights.0 depth=1 %}
+    <div id="flight-col-1" class="flex-shrink-0 me-3" style="width: 320px;">
+      <h5>Search results</h5>
+      <div class="flight-box-list" style="max-height: 70vh; overflow-y: auto;">
+        {% include "wayfare/_flight_boxes.html" with entries=flights.0 depth=1 %}
+      </div>
+    </div>
   </div>
 </div>
 
@@ -17,6 +22,7 @@
   .flight_s { cursor: pointer; }
   .flight_s.selected { background-color: #d4edda; border-color: #28a745; }
 </style>
+
 <script>
   function selectFlightBox(card) {
     const list = card.closest(".flight-box-list");
@@ -28,21 +34,41 @@
     card.classList.add("selected");
   }
 
-  function submitFlightBox(event) {
+  // Creates (or replaces) the column at `index`, and throws away any
+  // columns after it — switching an earlier box discards whatever was
+  // built further down the chain from the box you're replacing.
+  function renderColumn(index, html) {
+    const row = document.getElementById("columns-row");
+
+    let i = index;
+    let existing;
+    while ((existing = document.getElementById("flight-col-" + i))) {
+      row.removeChild(existing);
+      i++;
+    }
+
+    const column = document.createElement("div");
+    column.id = "flight-col-" + index;
+    column.className = "flex-shrink-0 me-3";
+    column.style.width = "320px";
+    column.innerHTML =
+      "<h5>" + (index === 1 ? "Search results" : "Step " + index) + "</h5>" +
+      '<div class="flight-box-list" style="max-height: 70vh; overflow-y: auto;">' + html + "</div>";
+
+    row.appendChild(column);
+  }
+
+  function submitFlightBox(event, nextIndex) {
     event.preventDefault();
     const form = event.target;
-    const target = document.getElementById(form.dataset.target);
 
-    target.innerHTML = '<div class="flex-shrink-0 text-muted" style="width: 320px;">Loading…</div>';
+    renderColumn(nextIndex, '<p class="text-muted">Loading…</p>');
 
-    fetch(form.action, {
-      method: "POST",
-      body: new FormData(form),
-    })
+    fetch(form.action, { method: "POST", body: new FormData(form) })
       .then(function (response) { return response.text(); })
-      .then(function (html) { target.innerHTML = html; })
+      .then(function (html) { renderColumn(nextIndex, html); })
       .catch(function () {
-        target.innerHTML = '<p class="text-danger">Something went wrong.</p>';
+        renderColumn(nextIndex, '<p class="text-danger">Something went wrong.</p>');
       });
 
     return false;

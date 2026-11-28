@@ -124,11 +124,14 @@ def _serpapi_search(params, keys=("best_flights", "other_flights")):
     entries = []
     for key in keys:
         entries += result.get(key, [])
+    print(response.text)
     return entries
 
 def _annotate_select_links(entries, current_params):
     for entry in entries:
         if entry.get("departure_token"):
+            entry["select_params"] = current_params
+        elif entry.get("booking_token"):
             entry["select_params"] = current_params
 
 
@@ -261,7 +264,38 @@ def flight_select(request):
             if k not in ("engine", "deep_search", "api_key", "departure_token")
         }
         _annotate_select_links(entries, current_params)
-        return render(request, "wayfare/_flight_column.html", {"entries": entries, "depth": depth + 1})
+        return render(request, "wayfare/_flight_boxes.html", {"entries": entries, "depth": depth + 1})
+    except Exception:
+        logger.exception("flight_select failed")
+        return HttpResponseBadRequest("Something went wrong!")
+
+@login_required
+def booking_select(request):
+    booking_token = request.POST.get("booking_token")
+    if not booking_token:
+        return HttpResponseBadRequest("Missing booking_token")
+
+    try:
+        depth = int(request.POST.get("depth", 1))
+        params = {
+            "engine": "google_flights",
+            "api_key": settings.SERPAPI_KEY,
+            "booking_token": booking_token,
+        }
+        for key in SERPAPI_PASSTHROUGH_KEYS:
+            value = request.POST.get(key)
+            if value is not None:
+                params[key] = value
+
+        entries = _serpapi_search(params, keys=("booking_options",))
+        booking_token = request.POST.get("booking_token")
+        current_params = {
+            k: v for k, v in params.items()
+            if k not in ("engine", "api_key", "departure_token")
+        }
+        _annotate_select_links(entries, current_params)
+        print(entries)
+        return render(request, "wayfare/_flight_boxes.html", {"entries": entries, "depth": depth + 1})
     except Exception:
         logger.exception("flight_select failed")
         return HttpResponseBadRequest("Something went wrong!")

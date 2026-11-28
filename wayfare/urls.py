@@ -17,4 +17,5 @@ urlpatterns = [
     path("search", views.flight_search, name="search"),
     path("results", views.flight_results, name="results"),
     path("results/select", views.flight_select, name="flight_select"),
+    path("results/select/book", views.booking_select, name="book_select"),
 ]

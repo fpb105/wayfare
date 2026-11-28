@@ -1,6 +1,6 @@
 {% for entry in entries %}
   {% if entry.departure_token %}
-    <form action="{% url 'flight_select' %}" method="post" data-target="flight-rest-{{ depth }}" onsubmit="return submitFlightBox(event)" class="mb-2">
+    <form action="{% url 'flight_select' %}" method="post" onsubmit="return submitFlightBox(event, {{ depth|add:1 }})" class="mb-2">
       {% csrf_token %}
       {% for key, value in entry.select_params.items %}
         <input type="hidden" name="{{ key }}" value="{{ value }}">
@@ -16,6 +16,44 @@
         </div>
       </button>
     </form>
+  {% elif entry.booking_token %}
+    <form action="{% url 'book_select' %}" method="post" onsubmit="return submitFlightBox(event, {{ depth|add:1 }})" class="mb-2">
+      {% csrf_token %}
+      {% for key, value in entry.select_params.items %}
+        <input type="hidden" name="{{ key }}" value="{{ value }}">
+      {% endfor %}
+      <input type="hidden" name="booking_token" value="{{ entry.booking_token }}">
+      <input type="hidden" name="depth" value="{{ depth }}">
+      <button type="submit" class="card w-100 text-start border p-0 flight_s" onclick="selectFlightBox(this)">
+        <div class="card-body">
+          £{{ entry.price }} — {{ entry.total_duration }} min
+          {% for leg in entry.flights %}
+            <div>{{ leg.departure_airport.id }} → {{ leg.arrival_airport.id }} ({{ leg.airline }})</div>
+          {% endfor %}
+        </div>
+      </button>
+    </form>
+  {% elif entry.together %}
+    <div class="card mb-2 flight_s">
+      <div class="card-body">
+        <div>{{ entry.together.book_with }} — £{{ entry.together.price }}</div>
+        {% if entry.separate_tickets %}
+          <form method="post" action="{{ entry.departing.booking_request.url }}" target="_blank" class="d-inline">
+            <input type="hidden" name="u" value="{{ entry.departing.booking_request.post_data|slice:'2:' }}">
+            <button type="submit" class="btn btn-sm btn-primary mt-1 me-1">Book outbound ({{ entry.departing.book_with }}) — £{{ entry.departing.price }}</button>
+          </form>
+          <form method="post" action="{{ entry.returning.booking_request.url }}" target="_blank" class="d-inline">
+            <input type="hidden" name="u" value="{{ entry.returning.booking_request.post_data|slice:'2:' }}">
+            <button type="submit" class="btn btn-sm btn-primary mt-1">Book return ({{ entry.returning.book_with }}) — £{{ entry.returning.price }}</button>
+          </form>
+        {% else %}
+          <form method="post" action="{{ entry.together.booking_request.url }}" target="_blank">
+            <input type="hidden" name="u" value="{{ entry.together.booking_request.post_data|slice:'2:' }}">
+            <button type="submit" class="btn btn-sm btn-primary mt-1">Book now</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
   {% else %}
     <div class="card mb-2 flight_s" onclick="selectFlightBox(this)">
       <div class="card-body">
