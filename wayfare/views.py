@@ -124,7 +124,6 @@ def _serpapi_search(params, keys=("best_flights", "other_flights")):
     entries = []
     for key in keys:
         entries += result.get(key, [])
-    print(response.text)
     return entries
 
 def _annotate_select_links(entries, current_params):
@@ -294,7 +293,6 @@ def booking_select(request):
             if k not in ("engine", "api_key", "departure_token")
         }
         _annotate_select_links(entries, current_params)
-        print(entries)
         return render(request, "wayfare/_flight_boxes.html", {"entries": entries, "depth": depth + 1})
     except Exception:
         logger.exception("flight_select failed")

@@ -13,12 +13,13 @@ from . import views as wayfare_views
 FAKE_SERPAPI_KEY = "fake-test-key"
 
 
-def _mock_serpapi_response(best=None, other=None):
+def _mock_serpapi_response(best=None, other=None, booking_options=None):
     response = MagicMock()
     response.raise_for_status = MagicMock()
     response.json.return_value = {
         "best_flights": best or [],
         "other_flights": other or [],
+        "booking_options": booking_options or [],
     }
     return response
 
@@ -446,7 +447,12 @@ class FlightSelectTests(TestCase):
 
     @patch("wayfare.views.requests.get")
     def test_select_renders_the_next_column_at_incremented_depth(self, mock_get):
-        mock_get.return_value = _mock_serpapi_response(best=[{"price": 200}])
+        # The next column's own "depth" hidden field is the real signal that
+        # depth was incremented — there is no server-rendered "flight-rest-N"
+        # id anywhere in the template or JS, only client-assigned "flight-col-N".
+        mock_get.return_value = _mock_serpapi_response(
+            best=[{"price": 200, "departure_token": "tok456"}]
+        )
 
         response = self.client.post(reverse("flight_select"), {
             "departure_token": "tok123",
@@ -454,16 +460,18 @@ class FlightSelectTests(TestCase):
         })
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn('id="flight-rest-2"', response.content.decode())
+        self.assertIn('name="depth" value="2"', response.content.decode())
 
     @patch("wayfare.views.requests.get")
     def test_select_defaults_depth_to_one_when_not_given(self, mock_get):
-        mock_get.return_value = _mock_serpapi_response(best=[{"price": 200}])
+        mock_get.return_value = _mock_serpapi_response(
+            best=[{"price": 200, "departure_token": "tok456"}]
+        )
 
         response = self.client.post(reverse("flight_select"), {"departure_token": "tok123"})
 
         self.assertEqual(response.status_code, 200)
-        self.assertIn('id="flight-rest-2"', response.content.decode())
+        self.assertIn('name="depth" value="2"', response.content.decode())
 
     @patch("wayfare.views.requests.get")
     def test_select_further_departure_token_can_chain_to_a_third_column(self, mock_get):
@@ -478,12 +486,197 @@ class FlightSelectTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         content = response.content.decode()
-        self.assertIn('id="flight-rest-3"', content)
+        self.assertIn('name="depth" value="3"', content)
         self.assertIn('name="departure_token" value="tok789"', content)
 
     def test_select_view_requires_login(self):
         self.client.logout()
         response = self.client.post(reverse("flight_select"), {"departure_token": "tok123"})
+        self.assertEqual(response.status_code, 302)
+
+
+class EditProfileTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="editor", email="editor@example.com", password="test-password"
+        )
+        self.client.login(email="editor@example.com", password="test-password")
+
+    def test_get_renders_form_for_the_current_profile(self):
+        response = self.client.get(reverse("edit_profile"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Your profile")
+
+    def test_post_valid_data_updates_profile_and_redirects_to_profile(self):
+        food = Intrests.objects.create(intrests="food")
+
+        response = self.client.post(reverse("edit_profile"), {
+            "type": Profile.UserPreference.LUXURY,
+            "intrests": [food.id],
+        })
+
+        self.assertRedirects(response, reverse("profile"))
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.type, Profile.UserPreference.LUXURY)
+        self.assertQuerySetEqual(
+            self.user.profile.intrests.values_list("intrests", flat=True), ["food"]
+        )
+
+    def test_post_invalid_data_rerenders_form_without_saving(self):
+        response = self.client.post(reverse("edit_profile"), {"type": "NOT_A_REAL_CHOICE"})
+
+        self.assertEqual(response.status_code, 200)
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.type, Profile.UserPreference.BUDGET)
+
+    def test_edit_profile_requires_login(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("edit_profile")).status_code, 302)
+        self.assertEqual(self.client.post(reverse("edit_profile"), {}).status_code, 302)
+
+
+class FlightSearchTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="searcher", email="searcher@example.com", password="test-password"
+        )
+        self.client.login(email="searcher@example.com", password="test-password")
+        self.outbound_date = date.today() + timedelta(days=30)
+
+    def test_get_without_type_renders_blank_choice(self):
+        response = self.client.get(reverse("search"))
+        self.assertEqual(response.status_code, 200)
+
+    def test_get_with_type_renders_that_forms_fields(self):
+        response = self.client.get(reverse("search"), {"type": "2"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="departure_id"')
+
+    def test_post_without_type_shows_error_and_rerenders(self):
+        response = self.client.post(reverse("search"), {})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Pick a trip type.")
+
+    def test_post_valid_one_way_redirects_to_results(self):
+        response = self.client.post(reverse("search"), {
+            "type": "2",
+            "departure_id": "LAX",
+            "arrival_id": "JFK",
+            "travel_class": "1",
+            "outbound_date": self.outbound_date.isoformat(),
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.url.startswith(f"{reverse('results')}?"))
+        self.assertIn("departure_id=LAX", response.url)
+
+    def test_post_invalid_one_way_rerenders_with_errors(self):
+        response = self.client.post(reverse("search"), {"type": "2", "departure_id": "LAX"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "This field is required")
+
+    def test_post_multi_city_with_mismatched_stop_count_rerenders_with_error(self):
+        # The formset's own errors aren't rendered in search.html, so check
+        # the returned formset directly rather than the page content.
+        response = self.client.post(reverse("search"), {
+            "type": "3",
+            "departure_id": "LAX",
+            "travel_class": "1",
+            "outbound_date": self.outbound_date.isoformat(),
+            "amount_of_stops": "2",
+            "form-TOTAL_FORMS": "1",
+            "form-INITIAL_FORMS": "0",
+            "form-0-stop_id": "JFK",
+            "form-0-outbound_date": self.outbound_date.isoformat(),
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["formset"].is_valid())
+        self.assertIn(
+            "Please fill in exactly 2 city field(s).",
+            response.context["formset"].non_form_errors(),
+        )
+
+    def test_search_view_requires_login(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("search")).status_code, 302)
+        self.assertEqual(self.client.post(reverse("search"), {}).status_code, 302)
+
+
+class AirportSearchTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="autocompleter", email="autocompleter@example.com", password="test-password"
+        )
+        self.client.login(email="autocompleter@example.com", password="test-password")
+
+        barcelona = City.objects.create(name="Barcelona")
+        self.busy = Airport.objects.create(code="BCN", name="Barcelona Airport", city=barcelona, flights=500)
+        self.quiet = Airport.objects.create(code="QQQ", name="Barcelona Quiet Strip", city=barcelona, flights=1)
+
+    def test_departure_id_query_targets_the_departure_input_and_sorts_by_flights(self):
+        response = self.client.get(reverse("airport_search"), {"departure_id": "barcelona"})
+
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("id_departure_id", content)
+        self.assertGreater(content.index("BCN"), -1)
+        self.assertLess(content.index("BCN"), content.index("QQQ"))
+
+    def test_arrival_id_query_targets_the_arrival_input(self):
+        response = self.client.get(reverse("airport_search"), {"arrival_id": "BCN"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("id_arrival_id", response.content.decode())
+
+    def test_multi_city_stop_query_targets_that_stops_input(self):
+        response = self.client.get(reverse("airport_search"), {"form-0-stop_id": "BCN"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("id_form-0-stop_id", response.content.decode())
+
+    def test_no_query_params_returns_no_results(self):
+        response = self.client.get(reverse("airport_search"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("BCN", response.content.decode())
+
+    def test_airport_search_requires_login(self):
+        self.client.logout()
+        response = self.client.get(reverse("airport_search"), {"departure_id": "BCN"})
+        self.assertEqual(response.status_code, 302)
+
+
+@override_settings(SERPAPI_KEY=FAKE_SERPAPI_KEY)
+class BookingSelectTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="booker", email="booker@example.com", password="test-password"
+        )
+        self.client.login(email="booker@example.com", password="test-password")
+
+    def test_missing_booking_token_returns_400(self):
+        response = self.client.post(reverse("book_select"), {})
+        self.assertEqual(response.status_code, 400)
+
+    @patch("wayfare.views.requests.get")
+    def test_valid_booking_token_queries_booking_options_and_renders(self, mock_get):
+        mock_get.return_value = _mock_serpapi_response(booking_options=[{"price": 300}])
+
+        response = self.client.post(reverse("book_select"), {
+            "booking_token": "book123",
+            "depth": "1",
+        })
+
+        self.assertEqual(response.status_code, 200)
+        sent_params = mock_get.call_args.kwargs["params"]
+        self.assertEqual(sent_params["booking_token"], "book123")
+        self.assertIn("300", response.content.decode())
+
+    def test_booking_select_requires_login(self):
+        self.client.logout()
+        response = self.client.post(reverse("book_select"), {"booking_token": "book123"})
         self.assertEqual(response.status_code, 302)
 
 
