@@ -10,7 +10,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
-from django.http import HttpResponseBadRequest, JsonResponse
+from django.http import HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.core.cache import caches
 
 from .forms import *
@@ -466,6 +466,7 @@ def _run_chat_loop(chat_messages, user):
 @login_required
 def chat_page(request):
     chat_id = uuid.uuid4().hex
+    caches["chat"].set(f"chat_owner_{chat_id}", request.user.id)
     return render(request, "wayfare/chat.html", {"visible_messages": [], "chat_id": chat_id})
 
 @login_required
@@ -473,6 +474,12 @@ def chat_send(request):
     chat_cache = caches["chat"]
 
     chat_id = request.POST.get("chat_id") or uuid.uuid4().hex
+    owner_id = chat_cache.get(f"chat_owner_{chat_id}")
+    if owner_id is None:
+        chat_cache.set(f"chat_owner_{chat_id}", request.user.id)
+    elif owner_id != request.user.id:
+        return HttpResponseForbidden("This chat does not belong to you.")
+
     user_message = request.POST.get("message", "").strip()
     if not user_message:
         return HttpResponseBadRequest("Missing 'message' parameter")
@@ -497,6 +504,11 @@ def chat_send(request):
 def chat_reply(request):
     chat_cache = caches["chat"]
     chat_id = request.GET.get("chat_id")
+
+    owner_id = chat_cache.get(f"chat_owner_{chat_id}") if chat_id else None
+    if owner_id is not None and owner_id != request.user.id:
+        return HttpResponseForbidden("This chat does not belong to you.")
+
     chat_messages = chat_cache.get(f"chat_messages_{chat_id}") if chat_id else None
     if not chat_messages:
         return HttpResponseBadRequest("No chat in progress")
@@ -506,6 +518,9 @@ def chat_reply(request):
             reply_text = _run_chat_loop(chat_messages, request.user)
         except (ValueError, RuntimeError) as exc:
             reply_text = f"Sorry, something went wrong: {exc}"
+        except Exception:
+            logger.exception("chat_reply failed")
+            reply_text = "Sorry, something went wrong while generating a reply."
 
         chat_cache.set(f"chat_messages_{chat_id}", chat_messages)
 

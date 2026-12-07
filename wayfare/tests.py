@@ -1,5 +1,6 @@
 import json
 import re
+import requests
 from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -212,6 +213,61 @@ class ChatParsingAndLoopTests(TestCase):
             wayfare_views._run_chat_loop([{"role": "system", "content": "system prompt"}], user)
 
 
+class ChatApiCannotTargetOtherUsersTests(TestCase):
+    # The model only ever gets "user_preferences"/"user_intrests" with no
+    # user-targeting parameter -- _chat_call_api always resolves them against
+    # whichever Django user made the request, never anything the model (or a
+    # prompt-injected chat message) supplies in `values`. These tests check
+    # that holds even when the model tries to pass a user id/email anyway.
+    def setUp(self):
+        self.victim = get_user_model().objects.create_user(
+            username="victim", email="victim@example.com", password="test-password"
+        )
+        self.victim.profile.type = Profile.UserPreference.LUXURY
+        self.victim.profile.intrests.add(Intrests.objects.create(intrests="yachting"))
+        self.victim.profile.save()
+
+        self.attacker = get_user_model().objects.create_user(
+            username="attacker", email="attacker@example.com", password="test-password"
+        )
+        self.attacker.profile.type = Profile.UserPreference.BUDGET
+        self.attacker.profile.save()
+
+    def test_user_preferences_api_ignores_a_model_supplied_user_id(self):
+        result = wayfare_views._chat_call_api(
+            self.attacker, "user_preferences", {"user_id": self.victim.id}
+        )
+        self.assertEqual(result, {"type": Profile.UserPreference.BUDGET})
+
+    def test_user_intrests_api_ignores_a_model_supplied_user_id(self):
+        result = wayfare_views._chat_call_api(
+            self.attacker, "user_intrests", {"user_id": self.victim.id, "author": self.victim.email}
+        )
+        self.assertEqual(result, [])
+
+    @patch("wayfare.views._chat_ask_ollama")
+    def test_chat_loop_never_hands_back_another_users_preferences(self, mock_ask):
+        # Simulates a malicious/compromised model reply that tries to pull
+        # the victim's saved budget by smuggling a user_id into the apis call.
+        mock_ask.side_effect = [
+            json.dumps([True, [["user_preferences", {"user_id": self.victim.id}]]]),
+            "[false, []]",
+            "Done.",
+        ]
+        chat_messages = [{"role": "system", "content": "system prompt"}]
+
+        wayfare_views._run_chat_loop(chat_messages, self.attacker)
+
+        api_result_messages = [
+            m["content"] for m in chat_messages
+            if m["role"] == "user" and "api_results" in m["content"]
+        ]
+        self.assertTrue(api_result_messages, "Expected an api_results message in the chat history")
+        for content in api_result_messages:
+            self.assertIn(Profile.UserPreference.BUDGET, content)
+            self.assertNotIn(Profile.UserPreference.LUXURY, content)
+
+
 @override_settings(CACHES=TEST_CACHES)
 class ChatCacheTests(TestCase):
     def setUp(self):
@@ -271,11 +327,102 @@ class ChatCacheTests(TestCase):
         visible = chat_cache.get(f"chat_visible_{chat_id}")
         self.assertEqual(visible[-1], {"role": "assistant", "content": "Final answer."})
 
+    @patch("wayfare.views._chat_ask_ollama")
+    def test_chat_reply_survives_ollama_being_unreachable(self, mock_ask):
+        # A network failure talking to Ollama used to propagate all the way
+        # up into an unhandled 500, and (since it wasn't ValueError/RuntimeError)
+        # skip straight past the "Sorry, something went wrong" fallback.
+        mock_ask.side_effect = requests.exceptions.ConnectionError("ollama unreachable")
+        chat_id = self._extract_chat_id(self.client.get(reverse("chat")).content)
+        self.client.post(reverse("chat_send"), {"chat_id": chat_id, "message": "hi there"})
+
+        response = self.client.get(reverse("chat_reply"), {"chat_id": chat_id})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("something went wrong", response.content.decode().lower())
+
+        chat_cache = wayfare_views.caches["chat"]
+        self.assertIsNone(chat_cache.get(f"chat_lock_{chat_id}"), "Lock should be released even after a failure")
+
     def test_chat_views_require_login(self):
         self.client.logout()
         self.assertEqual(self.client.get(reverse("chat")).status_code, 302)
         self.assertEqual(self.client.post(reverse("chat_send"), {"message": "hi"}).status_code, 302)
         self.assertEqual(self.client.get(reverse("chat_reply"), {"chat_id": "x"}).status_code, 302)
+
+
+@override_settings(CACHES=TEST_CACHES)
+class ChatCrossUserAccessTests(TestCase):
+    # chat_send/chat_reply key the conversation only by chat_id, with no
+    # check that it belongs to request.user. These tests encode the
+    # behaviour that SHOULD hold -- they currently fail, because today any
+    # logged-in user who obtains a chat_id can read and continue someone
+    # else's conversation, including whatever of that user's own data
+    # (preferences, interests) got cached into it earlier.
+    def setUp(self):
+        self.alice = get_user_model().objects.create_user(
+            username="alice", email="alice@example.com", password="test-password"
+        )
+        self.alice.profile.type = Profile.UserPreference.LUXURY
+        self.alice.profile.save()
+
+        self.bob = get_user_model().objects.create_user(
+            username="bob", email="bob@example.com", password="test-password"
+        )
+
+    def _extract_chat_id(self, content):
+        match = re.search(r'name="chat_id" value="([0-9a-f]+)"', content.decode())
+        self.assertIsNotNone(match, "chat_id hidden field not found in response")
+        return match.group(1)
+
+    @patch("wayfare.views._chat_ask_ollama")
+    def test_other_user_cannot_read_a_chat_via_its_chat_id(self, mock_ask):
+        self.client.login(email="alice@example.com", password="test-password")
+        chat_id = self._extract_chat_id(self.client.get(reverse("chat")).content)
+        self.client.post(reverse("chat_send"), {"chat_id": chat_id, "message": "what's my budget?"})
+
+        mock_ask.side_effect = [
+            '[true, [["user_preferences", {}]]]',
+            "[false, []]",
+            "Your budget preference is LUXURY.",
+        ]
+        self.client.get(reverse("chat_reply"), {"chat_id": chat_id})
+        self.client.logout()
+
+        self.client.login(email="bob@example.com", password="test-password")
+        mock_ask.side_effect = ["[false, []]", "Carrying on."]
+        response = self.client.get(reverse("chat_reply"), {"chat_id": chat_id})
+
+        self.assertEqual(
+            response.status_code, 403,
+            "A different logged-in user was able to drive forward Alice's chat "
+            "using only her chat_id",
+        )
+        self.assertNotIn(
+            "LUXURY", response.content.decode(),
+            "Alice's cached preference data was returned to another user",
+        )
+
+    def test_other_user_cannot_write_into_a_chat_via_its_chat_id(self):
+        self.client.login(email="alice@example.com", password="test-password")
+        chat_id = self._extract_chat_id(self.client.get(reverse("chat")).content)
+        self.client.logout()
+
+        self.client.login(email="bob@example.com", password="test-password")
+        response = self.client.post(reverse("chat_send"), {"chat_id": chat_id, "message": "hijacked"})
+
+        self.assertEqual(
+            response.status_code, 403,
+            "A different logged-in user was able to append a message to Alice's chat "
+            "using only her chat_id",
+        )
+
+        chat_cache = wayfare_views.caches["chat"]
+        messages = chat_cache.get(f"chat_messages_{chat_id}") or []
+        self.assertFalse(
+            any(m.get("content") == "hijacked" for m in messages),
+            "Another user's message was written into Alice's chat history",
+        )
 
 
 @override_settings(SERPAPI_KEY=FAKE_SERPAPI_KEY)
