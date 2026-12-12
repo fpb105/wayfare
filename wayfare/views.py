@@ -4,17 +4,19 @@ import re
 import json
 import uuid
 from django.urls import reverse
-from urllib.parse import urlencode
 from django.db.models import Q
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.http import HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
+from django.views.decorators.http import require_POST
 from django.core.cache import caches
+from django.contrib.sessions.models import Session
+from django.utils import timezone
 
 from .forms import *
-from .models import Profile, Intrests, City, Airport
+from .models import Profile, Intrests, City, Airport, FlightResponse
 
 logger = logging.getLogger(__name__)
 
@@ -97,11 +99,16 @@ def flight_search(request):
             form_ok = active_form.is_valid()
             formset_ok = formset.is_valid() if trip_type == "3" else True
             if form_ok and formset_ok:
-                data = active_form.cleaned_data.copy()
-                if trip_type == "3":
-                    data.update({k: v for k, v in request.POST.items() if k.startswith("form-")})
-                data["type"] = trip_type
-                return redirect(f"{reverse('results')}?{urlencode(data)}")
+                stops = [f.cleaned_data for f in formset.forms] if trip_type == "3" else []
+                params = _format_search_params(trip_type, active_form.cleaned_data, stops)
+                # Django never deletes expired DB sessions on its own; do it
+                # here so their FlightResponses go with them (CASCADE).
+                Session.objects.filter(expire_date__lt=timezone.now()).delete()
+                # Saved without data: flight_results makes the SerpAPI call.
+                response = FlightResponse.objects.create(
+                    session_id=_session_key(request), params=params, data=None,
+                )
+                return _show_results(request, response, waiting=True)
 
     return render(request, "wayfare/search.html", {
         "trip_type": trip_type,
@@ -111,11 +118,15 @@ def flight_search(request):
         "formset": formset,
     })
 
-SERPAPI_PASSTHROUGH_KEYS = (
-    "type", "departure_id", "arrival_id", "travel_class",
-    "outbound_date", "return_date", "stops", "outbound_times",
-    "return_times", "layover_duration", "multi_city_json",
-)
+# Sent with every SerpAPI call but never stored (the api_key stays out of the DB).
+SERPAPI_BASE_PARAMS = {"engine": "google_flights", "deep_search": True}
+
+def _session_key(request):
+    # A logged-in user always has a saved session, but make sure the row
+    # exists before a FlightResponse points at it.
+    if not request.session.session_key:
+        request.session.save()
+    return request.session.session_key
 
 def _serpapi_search(params, keys=("best_flights", "other_flights")):
     response = requests.get("https://serpapi.com/search", params=params, timeout=30)
@@ -126,177 +137,169 @@ def _serpapi_search(params, keys=("best_flights", "other_flights")):
         entries += result.get(key, [])
     return entries
 
-def _annotate_select_links(entries, current_params):
-    for entry in entries:
-        if entry.get("departure_token"):
-            entry["select_params"] = current_params
-        elif entry.get("booking_token"):
-            entry["select_params"] = current_params
+def _format_search_params(trip_type, data, stops):
+    # Turns the cleaned search form into SerpAPI params. Everything is made
+    # JSON-safe here (dates -> ISO strings) because the result is stored on
+    # FlightResponse.params and reused for every later step of the chain.
+    if trip_type == "2":
+        params = {
+            "type": trip_type,
+            "departure_id": data["departure_id"],
+            "outbound_date": data["outbound_date"],
+            "travel_class": data["travel_class"],
+            "arrival_id": data["arrival_id"],
+            "stops": data["layovers"],
+            "outbound_times": data["outbound_time_range"],
+            "layover_duration": data["layover_duration"],
+        }
 
+    elif trip_type == "1":
+        params = {
+            "type": trip_type,
+            "departure_id": data["departure_id"],
+            "outbound_date": data["outbound_date"],
+            "travel_class": data["travel_class"],
+            "arrival_id": data["arrival_id"],
+            "stops": data["layovers"],
+            "outbound_times": data["outbound_time_range"],
+            "layover_duration": data["layover_duration"],
+            "return_date": data["return_date"],
+            "return_times": data["return_time_range"],
+        }
 
-@login_required
-def flight_results(request):
-    try:
-        trip_type = request.GET.get("type")
+    else:
+        current_departure = data["departure_id"]
+        current_date = data["outbound_date"]
+        legs = []
 
-        form_classes = {"2": OneWayForm, "1": ReturnForm, "3": MultiCityMainForm}
-        form_class = form_classes.get(trip_type)
-        if form_class is None:
-            return HttpResponseBadRequest("Invalid trip type")
-
-        form = form_class(request.GET)
-        if not form.is_valid():
-            return HttpResponseBadRequest("Invalid parameters")
-
-        data = form.cleaned_data
-
-        stops = {}
-        if trip_type == "3":
-            formset = MultiStopFormSet(request.GET, expected=data["amount_of_stops"])
-            if not formset.is_valid():
-                return HttpResponseBadRequest("Invalid stop parameters")
-            stops = {i + 1: f.cleaned_data for i, f in enumerate(formset.forms)}
-
-        if trip_type == "2":
-            params = {
-                "engine": "google_flights",
-                "deep_search": True,
-                "api_key": settings.SERPAPI_KEY,
-                "type": trip_type,
-                "departure_id": data["departure_id"],
-                "outbound_date": data["outbound_date"],
-                "travel_class": data["travel_class"],
-                "arrival_id": data["arrival_id"],
-                "stops": data["layovers"],
-                "outbound_times": data["outbound_time_range"],
-                "layover_duration": data["layover_duration"],
-            }
-
-        elif trip_type == "1":
-            params = {
-                "engine": "google_flights",
-                "deep_search": True,
-                "api_key": settings.SERPAPI_KEY,
-                "type": trip_type,
-                "departure_id": data["departure_id"],
-                "outbound_date": data["outbound_date"],
-                "travel_class": data["travel_class"],
-                "arrival_id": data["arrival_id"],
-                "stops": data["layovers"],
-                "outbound_times": data["outbound_time_range"],
-                "layover_duration": data["layover_duration"],
-                "return_date": data["return_date"],
-                "return_times": data["return_time_range"],
-            }
-
-        else:
-            current_departure = data["departure_id"]
-            current_date = data["outbound_date"]
-            legs = []
-
-            for i in range(int(data["amount_of_stops"])):
-                stop = stops[i + 1]
-                leg = {
-                    "departure_id": current_departure,
-                    "arrival_id": stop["stop_id"],
-                    "date": current_date.isoformat(),
-                }
-                if stop["outbound_time_range"]:
-                    leg["times"] = stop["outbound_time_range"]
-                legs.append(leg)
-                current_departure = stop["stop_id"]
-                current_date = stop["outbound_date"]
-
-            final_leg = {
+        for stop in stops:
+            leg = {
                 "departure_id": current_departure,
-                "arrival_id": data["departure_id"],
+                "arrival_id": stop["stop_id"],
                 "date": current_date.isoformat(),
             }
-            if data["return_time_range"]:
-                final_leg["times"] = data["return_time_range"]
-            legs.append(final_leg)
+            if stop["outbound_time_range"]:
+                leg["times"] = stop["outbound_time_range"]
+            legs.append(leg)
+            current_departure = stop["stop_id"]
+            current_date = stop["outbound_date"]
 
-            params = {
-                "engine": "google_flights",
-                "deep_search": True,
-                "api_key": settings.SERPAPI_KEY,
-                "type": "3",
-                "travel_class": data["travel_class"],
-                "multi_city_json": json.dumps(legs),
-            }
-
-        entries = _serpapi_search(params)
-        current_params = {
-            k: (v.isoformat() if hasattr(v, "isoformat") else v)
-            for k, v in params.items() if k not in ("engine", "deep_search", "api_key")
+        final_leg = {
+            "departure_id": current_departure,
+            "arrival_id": data["departure_id"],
+            "date": current_date.isoformat(),
         }
-        _annotate_select_links(entries, current_params)
-        flights = [entries]
+        if data["return_time_range"]:
+            final_leg["times"] = data["return_time_range"]
+        legs.append(final_leg)
 
-        return render(request, "wayfare/results.html", {"flights": flights})
+        params = {
+            "type": "3",
+            "travel_class": data["travel_class"],
+            "multi_city_json": json.dumps(legs),
+        }
+
+    return {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in params.items()}
+
+def _session_response(request, pk):
+    # 404 for any response that wasn't created by this exact session.
+    return get_object_or_404(FlightResponse, pk=pk, session_id=request.session.session_key)
+
+def _columns(response):
+    # Every column from the first search up to this response.
+    # hasattr is False when no other response has this one as its `next`.
+    columns = [response]
+    while hasattr(columns[0], "previous"):
+        columns.insert(0, columns[0].previous)
+    return columns
+
+def _drop_after(response):
+    # Deletes every column that was built after this one.
+    later = response.next
+    while later:
+        following = later.next
+        later.delete()
+        later = following
+    response.next = None
+
+def _show_results(request, response, waiting):
+    # Renders the columns up to `response`. With waiting=True the last one says
+    # "Loading…" and the page meta-refreshes to flight_results to get its data.
+    return render(request, "wayfare/results.html", {
+        "columns": _columns(response),
+        "waiting": waiting,
+    })
+
+def _token_call(entry):
+    # What SerpAPI call clicking this entry makes: (params, result keys), or
+    # None if the entry has no token to follow.
+    if entry.get("departure_token"):
+        return {**SERPAPI_BASE_PARAMS, "departure_token": entry["departure_token"]}, ("best_flights", "other_flights")
+    if entry.get("booking_token"):
+        return {"engine": "google_flights", "booking_token": entry["booking_token"]}, ("booking_options",)
+    return None
+
+@login_required
+def flight_results(request, pk):
+    response = _session_response(request, pk)
+
+    if response.data is not None:
+        # The data is already here, so the page was refreshed: start over from
+        # the first search.
+        response = _columns(response)[0]
+        _drop_after(response)
+        response.data = None
+        response.selected = None
+        response.save(update_fields=["data", "selected"])
+        return _show_results(request, response, waiting=True)
+
+    columns = _columns(response)
+    if len(columns) == 1:
+        call_params, keys = SERPAPI_BASE_PARAMS, ("best_flights", "other_flights")
+    else:
+        clicked = columns[-2]
+        call_params, keys = _token_call(clicked.data[clicked.selected])
+
+    try:
+        entries = _serpapi_search({**call_params, "api_key": settings.SERPAPI_KEY, **response.params}, keys=keys)
     except Exception:
+        # The column stays without data, so refreshing the page tries it again.
         logger.exception("flight_results failed")
-        return HttpResponseBadRequest("Something went wrong!")
+    else:
+        # update() rather than save(): if another click deleted this column
+        # during the call, save() would bring it back.
+        FlightResponse.objects.filter(pk=pk).update(data=entries)
+        response = _session_response(request, pk)
+
+    return _show_results(request, response, waiting=False)
 
 @login_required
-def flight_select(request):
-    departure_token = request.POST.get("departure_token")
-    if not departure_token:
-        return HttpResponseBadRequest("Missing departure_token")
+@require_POST
+def flight_select(request, pk):
+    response = _session_response(request, pk)
+    entries = response.data or []
 
     try:
-        depth = int(request.POST.get("depth", 1))
-        params = {
-            "engine": "google_flights",
-            "deep_search": True,
-            "api_key": settings.SERPAPI_KEY,
-            "departure_token": departure_token,
-        }
-        for key in SERPAPI_PASSTHROUGH_KEYS:
-            value = request.POST.get(key)
-            if value is not None:
-                params[key] = value
+        index = int(request.POST.get("index", ""))
+    except ValueError:
+        return HttpResponseBadRequest("Missing entry index")
+    if not 0 <= index < len(entries):
+        return HttpResponseBadRequest("Invalid entry index")
+    if _token_call(entries[index]) is None:
+        return HttpResponseBadRequest("That entry can't be selected")
 
-        entries = _serpapi_search(params)
-        current_params = {
-            k: v for k, v in params.items()
-            if k not in ("engine", "deep_search", "api_key", "departure_token")
-        }
-        _annotate_select_links(entries, current_params)
-        return render(request, "wayfare/_flight_boxes.html", {"entries": entries, "depth": depth + 1})
-    except Exception:
-        logger.exception("flight_select failed")
-        return HttpResponseBadRequest("Something went wrong!")
+    # Picking a different entry in an earlier column throws away everything
+    # that was built after it.
+    _drop_after(response)
+    # Saved without data: flight_results makes the SerpAPI call.
+    new_response = FlightResponse.objects.create(
+        session_id=response.session_id, params=response.params, data=None,
+    )
+    response.next = new_response
+    response.selected = index
+    response.save(update_fields=["next", "selected"])
 
-@login_required
-def booking_select(request):
-    booking_token = request.POST.get("booking_token")
-    if not booking_token:
-        return HttpResponseBadRequest("Missing booking_token")
-
-    try:
-        depth = int(request.POST.get("depth", 1))
-        params = {
-            "engine": "google_flights",
-            "api_key": settings.SERPAPI_KEY,
-            "booking_token": booking_token,
-        }
-        for key in SERPAPI_PASSTHROUGH_KEYS:
-            value = request.POST.get(key)
-            if value is not None:
-                params[key] = value
-
-        entries = _serpapi_search(params, keys=("booking_options",))
-        booking_token = request.POST.get("booking_token")
-        current_params = {
-            k: v for k, v in params.items()
-            if k not in ("engine", "api_key", "departure_token")
-        }
-        _annotate_select_links(entries, current_params)
-        return render(request, "wayfare/_flight_boxes.html", {"entries": entries, "depth": depth + 1})
-    except Exception:
-        logger.exception("flight_select failed")
-        return HttpResponseBadRequest("Something went wrong!")
+    return _show_results(request, new_response, waiting=True)
 
 @login_required
 def airport_search(request):
@@ -463,55 +466,99 @@ def _run_chat_loop(chat_messages, user):
 
     raise RuntimeError(f"Model did not reach a final answer within {CHAT_MAX_HIDDEN_STEPS} steps.")
 
+# Longest a reply can take: every hidden step plus the final answer, each up to
+# the 120s Ollama timeout.
+CHAT_RUNNING_TIMEOUT = 120 * (CHAT_MAX_HIDDEN_STEPS + 1)
+
+def _chat_claim(request, chat_id):
+    # True if this chat belongs to the current user (claiming it if unowned).
+    chat_cache = caches["chat"]
+    owner_id = chat_cache.get(f"chat_owner_{chat_id}")
+    if owner_id is None:
+        chat_cache.set(f"chat_owner_{chat_id}", request.user.id)
+        return True
+    return owner_id == request.user.id
+
+def _chat_pending(visible_messages):
+    # A reply is owed when the last visible message is the user's.
+    return bool(visible_messages) and visible_messages[-1]["role"] == "user"
+
+def _chat_url(chat_id):
+    return f"{reverse('chat_room', kwargs={'chat_id': chat_id})}#chat-end"
+
 @login_required
 def chat_page(request):
     chat_id = uuid.uuid4().hex
     caches["chat"].set(f"chat_owner_{chat_id}", request.user.id)
-    return render(request, "wayfare/chat.html", {"visible_messages": [], "chat_id": chat_id})
+    return redirect("chat_room", chat_id=chat_id)
 
 @login_required
-def chat_send(request):
-    chat_cache = caches["chat"]
-
-    chat_id = request.POST.get("chat_id") or uuid.uuid4().hex
-    owner_id = chat_cache.get(f"chat_owner_{chat_id}")
-    if owner_id is None:
-        chat_cache.set(f"chat_owner_{chat_id}", request.user.id)
-    elif owner_id != request.user.id:
+def chat_room(request, chat_id):
+    if not _chat_claim(request, chat_id):
         return HttpResponseForbidden("This chat does not belong to you.")
 
-    user_message = request.POST.get("message", "").strip()
-    if not user_message:
-        return HttpResponseBadRequest("Missing 'message' parameter")
-
-    if chat_cache.get(f"chat_lock_{chat_id}"):
-        return HttpResponseBadRequest("Still generating a reply to your last message — wait for it to finish.")
-    chat_cache.set(f"chat_lock_{chat_id}", True, timeout=120)
-
-    chat_messages = chat_cache.get(f"chat_messages_{chat_id}") or [
-        {"role": "system", "content": CHAT_SYSTEM_PROMPT}
-    ]
-    chat_messages.append({"role": "user", "content": user_message})
-    chat_cache.set(f"chat_messages_{chat_id}", chat_messages)
-
+    chat_cache = caches["chat"]
     visible_messages = chat_cache.get(f"chat_visible_{chat_id}") or []
-    visible_messages.append({"role": "user", "content": user_message})
-    chat_cache.set(f"chat_visible_{chat_id}", visible_messages)
+    pending = _chat_pending(visible_messages)
+    # If a reply is already being generated (e.g. the page was refreshed while
+    # waiting), poll this page instead of starting a second one.
+    running = pending and chat_cache.get(f"chat_running_{chat_id}") is not None
 
-    return render(request, "wayfare/_chat_pending.html", {"user_message": user_message, "chat_id": chat_id})
+    return render(request, "wayfare/chat.html", {
+        "visible_messages": visible_messages,
+        "chat_id": chat_id,
+        "pending": pending,
+        "running": running,
+    })
 
 @login_required
-def chat_reply(request):
-    chat_cache = caches["chat"]
-    chat_id = request.GET.get("chat_id")
-
-    owner_id = chat_cache.get(f"chat_owner_{chat_id}") if chat_id else None
-    if owner_id is not None and owner_id != request.user.id:
+@require_POST
+def chat_send(request, chat_id):
+    if not _chat_claim(request, chat_id):
         return HttpResponseForbidden("This chat does not belong to you.")
 
-    chat_messages = chat_cache.get(f"chat_messages_{chat_id}") if chat_id else None
+    chat_cache = caches["chat"]
+    user_message = request.POST.get("message", "").strip()
+    visible_messages = chat_cache.get(f"chat_visible_{chat_id}") or []
+
+    if not user_message:
+        messages.error(request, "Type a message first.")
+    elif _chat_pending(visible_messages):
+        messages.error(request, "Still generating a reply to your last message — wait for it to finish.")
+    else:
+        chat_messages = chat_cache.get(f"chat_messages_{chat_id}") or [
+            {"role": "system", "content": CHAT_SYSTEM_PROMPT}
+        ]
+        chat_messages.append({"role": "user", "content": user_message})
+        chat_cache.set(f"chat_messages_{chat_id}", chat_messages)
+
+        visible_messages.append({"role": "user", "content": user_message})
+        chat_cache.set(f"chat_visible_{chat_id}", visible_messages)
+
+    # The chat page sees the reply is pending, shows "Thinking…" and
+    # meta-refreshes to chat_reply.
+    return redirect(_chat_url(chat_id))
+
+@login_required
+def chat_reply(request, chat_id):
+    if not _chat_claim(request, chat_id):
+        return HttpResponseForbidden("This chat does not belong to you.")
+
+    chat_cache = caches["chat"]
+    chat_messages = chat_cache.get(f"chat_messages_{chat_id}")
+    visible_messages = chat_cache.get(f"chat_visible_{chat_id}") or []
+    if not _chat_pending(visible_messages):
+        return redirect(_chat_url(chat_id))
     if not chat_messages:
-        return HttpResponseBadRequest("No chat in progress")
+        # History expired from the cache: answer the pending message so the
+        # page stops refreshing into here.
+        visible_messages.append({"role": "assistant", "content": "Sorry, this chat expired — please ask again."})
+        chat_cache.set(f"chat_visible_{chat_id}", visible_messages)
+        return redirect(_chat_url(chat_id))
+
+    # add() is atomic: only one request generates the reply at a time.
+    if not chat_cache.add(f"chat_running_{chat_id}", True, timeout=CHAT_RUNNING_TIMEOUT):
+        return redirect(_chat_url(chat_id))
 
     try:
         try:
@@ -528,6 +575,6 @@ def chat_reply(request):
         visible_messages.append({"role": "assistant", "content": reply_text})
         chat_cache.set(f"chat_visible_{chat_id}", visible_messages)
     finally:
-        chat_cache.delete(f"chat_lock_{chat_id}")
+        chat_cache.delete(f"chat_running_{chat_id}")
 
-    return render(request, "wayfare/_chat_reply.html", {"content": reply_text})
+    return redirect(_chat_url(chat_id))

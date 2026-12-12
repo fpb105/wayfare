@@ -1,30 +1,9 @@
-{% for entry in entries %}
-  {% if entry.departure_token %}
-    <form action="{% url 'flight_select' %}" method="post" onsubmit="return submitFlightBox(event, {{ depth|add:1 }})" class="mb-2">
+{% for entry in response.data %}
+  {% if entry.departure_token or entry.booking_token %}
+    <form action="{% url 'flight_select' pk=response.pk %}#latest" method="post" class="mb-2">
       {% csrf_token %}
-      {% for key, value in entry.select_params.items %}
-        <input type="hidden" name="{{ key }}" value="{{ value }}">
-      {% endfor %}
-      <input type="hidden" name="departure_token" value="{{ entry.departure_token }}">
-      <input type="hidden" name="depth" value="{{ depth }}">
-      <button type="submit" class="card w-100 text-start border p-0 flight_s" onclick="selectFlightBox(this)">
-        <div class="card-body">
-          £{{ entry.price }} — {{ entry.total_duration }} min
-          {% for leg in entry.flights %}
-            <div>{{ leg.departure_airport.id }} → {{ leg.arrival_airport.id }} ({{ leg.airline }})</div>
-          {% endfor %}
-        </div>
-      </button>
-    </form>
-  {% elif entry.booking_token %}
-    <form action="{% url 'book_select' %}" method="post" onsubmit="return submitFlightBox(event, {{ depth|add:1 }})" class="mb-2">
-      {% csrf_token %}
-      {% for key, value in entry.select_params.items %}
-        <input type="hidden" name="{{ key }}" value="{{ value }}">
-      {% endfor %}
-      <input type="hidden" name="booking_token" value="{{ entry.booking_token }}">
-      <input type="hidden" name="depth" value="{{ depth }}">
-      <button type="submit" class="card w-100 text-start border p-0 flight_s" onclick="selectFlightBox(this)">
+      <input type="hidden" name="index" value="{{ forloop.counter0 }}">
+      <button type="submit" class="card w-100 text-start border p-0 flight_s{% if forloop.counter0 == response.selected %} selected{% endif %}">
         <div class="card-body">
           £{{ entry.price }} — {{ entry.total_duration }} min
           {% for leg in entry.flights %}
@@ -55,7 +34,7 @@
       </div>
     </div>
   {% else %}
-    <div class="card mb-2 flight_s" onclick="selectFlightBox(this)">
+    <div class="card mb-2 flight_s">
       <div class="card-body">
         £{{ entry.price }} — {{ entry.total_duration }} min
         {% for leg in entry.flights %}

@@ -1,6 +1,13 @@
 {% extends "wayfare/main.html" %}
 {% block title %}Chat{% endblock %}
 {% block extra_head %}
+{% if running %}
+  {# A reply is already being generated in another request: check back shortly. #}
+  <meta http-equiv="refresh" content="3;url={% url 'chat_room' chat_id=chat_id %}#chat-end">
+{% elif pending %}
+  {# Page shows "Thinking…", then the browser asks chat_reply to generate the answer. #}
+  <meta http-equiv="refresh" content="0;url={% url 'chat_reply' chat_id=chat_id %}">
+{% endif %}
 <style>
   #chat-log { max-height: 60vh; overflow-y: auto; margin-bottom: 1rem; }
   .chat-message { padding: 0.5rem 0.75rem; margin: 0.25rem 0; border-radius: 0.5rem; max-width: 75%; }
@@ -13,14 +20,17 @@
     {% for message in visible_messages %}
       {% include "wayfare/_chat_message.html" with role=message.role content=message.content %}
     {% endfor %}
+    {% if pending %}
+      {% include "wayfare/_chat_pending.html" %}
+    {% endif %}
+    <div id="chat-end"></div>
   </div>
 
-  <form id="chat-form" hx-post="{% url 'chat_send' %}" hx-target="#chat-log" hx-swap="beforeend"
-        hx-on::before-request="this.reset(); this.style.display='none'"
-        hx-on::response-error="this.style.display=''">
-    {% csrf_token %}
-    <input type="hidden" name="chat_id" value="{{ chat_id }}">
-    <input type="text" name="message" placeholder="Ask about a destination..." required>
-    <button type="submit">Send</button>
-  </form>
+  {% if not pending %}
+    <form method="post" action="{% url 'chat_send' chat_id=chat_id %}">
+      {% csrf_token %}
+      <input type="text" name="message" placeholder="Ask about a destination..." required autofocus>
+      <button type="submit">Send</button>
+    </form>
+  {% endif %}
 {% endblock %}
