@@ -1,0 +1,52 @@
+{% comment %}
+Just a list of flights from SerpAPI. results.html shows the first one, and each
+button loads another one into the empty spot below it. Expects:
+  flights  best_flights + other_flights from the response, each with a signed
+           next_url (the SerpAPI URL for picking that flight, without the API
+           key)
+  error    the response's "error" message, if there is one
+{% endcomment %}
+{% if error %}
+<p>{{ error }}</p>
+{% else %}
+<ul hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+    {% for option in flights %}
+    <li>
+        {% if option.departure_token %}
+        {# More flights to pick: load them into the empty spot below. #}
+        <button type="button" name="next_url" value="{{ option.next_url }}"
+                hx-post="{% url 'build_flights_url' %}"
+                hx-target="next .next-flights"
+                hx-disabled-elt="this">
+        {% elif option.booking_token %}
+        {# Last flight: load the booking options into the empty spot below. #}
+        <button type="button" name="next_url" value="{{ option.next_url }}"
+                hx-post="{% url 'build_flights_url' %}"
+                hx-target="next .next-flights"
+                hx-disabled-elt="this">
+        {% else %}
+        <button type="button" disabled>
+        {% endif %}
+            {% if option.price %}{{ option.price }} USD{% else %}Price not available{% endif %},
+            {{ option.total_duration }} minutes in total
+            {% for flight in option.flights %}
+            <br>
+            {{ flight.airline }} {{ flight.flight_number }}:
+            {{ flight.departure_airport.name }} ({{ flight.departure_airport.id }}) {{ flight.departure_airport.time }}
+            to {{ flight.arrival_airport.name }} ({{ flight.arrival_airport.id }}) {{ flight.arrival_airport.time }}
+            {% endfor %}
+            {% for layover in option.layovers %}
+            <br>
+            Layover: {{ layover.name }}, {{ layover.duration }} minutes{% if layover.overnight %} (overnight){% endif %}
+            {% endfor %}
+        </button>
+        {% if option.next_url %}
+        {# The next flights.html, or booking.html after the last flight, loads in here. #}
+        <div class="next-flights"></div>
+        {% endif %}
+    </li>
+    {% empty %}
+    <li>No flights found.</li>
+    {% endfor %}
+</ul>
+{% endif %}

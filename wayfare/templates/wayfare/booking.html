@@ -1,0 +1,30 @@
+{% comment %}
+Just a list of tickets from SerpAPI, loaded below the last flight picked. Each
+one is a button that opens the seller's site in a new tab. Expects tickets (from
+_booking_tickets in views.py) and error.
+
+These forms go to another site, so they must not include our csrf_token.
+{% endcomment %}
+{% if error %}
+<p>{{ error }}</p>
+{% else %}
+<ul>
+    {% for ticket in tickets %}
+    <li>
+        <form method="{{ ticket.method }}" action="{{ ticket.url }}" target="_blank" rel="noopener">
+            {% for name, value in ticket.fields %}
+            <input type="hidden" name="{{ name }}" value="{{ value }}">
+            {% endfor %}
+            <button type="submit"{% if not ticket.url %} disabled{% endif %}>
+                {% if ticket.part == "departing" %}Departing ticket only:{% elif ticket.part == "returning" %}Return ticket only:{% endif %}
+                {{ ticket.book_with }}{% if ticket.option_title %} ({{ ticket.option_title }}){% endif %},
+                {% if ticket.price %}{{ ticket.price }} USD{% else %}price not available{% endif %}
+                {% if ticket.booking_phone %}<br>Book by phone: {{ ticket.booking_phone }}{% endif %}
+            </button>
+        </form>
+    </li>
+    {% empty %}
+    <li>No booking options found.</li>
+    {% endfor %}
+</ul>
+{% endif %}

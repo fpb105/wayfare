@@ -66,6 +66,9 @@ LAYOVER_DURATION_VALIDATOR = RegexValidator(
 LAYOVER_DURATION_MAX_LENGTH = 12
 
 
+MAX_SEARCH_AHEAD = datetime.timedelta(days=365)
+
+
 def _validate_search_date(value):
     # SerpAPI documents no min/max for outbound_date/return_date. Rejecting
     # past dates is a real requirement (a past flight can't be searched);
@@ -74,8 +77,65 @@ def _validate_search_date(value):
     today = datetime.date.today()
     if value < today:
         raise ValidationError("Date can't be in the past.")
-    if value > today + datetime.timedelta(days=365):
+    if value > today + MAX_SEARCH_AHEAD:
         raise ValidationError("Date can't be more than a year out.")
+
+
+# Picking a date posts the trip form to the search view, which sends it back
+# with the other dates limited to match. The condition skips half-typed years
+# (0002, 0020...), which browsers also report as a change.
+DATE_PICKER_ATTRS = {
+    "type": "date",
+    "hx-post": "/search",
+    "hx-trigger": "change[target.value>'2000']",
+    "hx-target": "closest form",
+    "hx-select": "#trip-form",
+    "hx-swap": "outerHTML",
+}
+
+# Every trip date field, in the order they are travelled within one form.
+TRIP_DATE_FIELDS = ("outbound_date", "return_date")
+
+
+def limit_trip_dates(trip_forms):
+    """Set each date picker's min and max from the dates around it.
+
+    trip_forms must be in travel order: the main form, then any stops.
+    """
+    today = datetime.date.today()
+    fields = [form[name] for form in trip_forms for name in TRIP_DATE_FIELDS if name in form.fields]
+    dates = []
+    for field in fields:
+        try:
+            dates.append(datetime.date.fromisoformat(field.value()))
+        except (TypeError, ValueError):
+            dates.append(None)  # empty or not a date
+
+    for i, field in enumerate(fields):
+        earlier = [date for date in dates[:i] if date]
+        later = [date for date in dates[i + 1:] if date]
+        field.field.widget.attrs["min"] = max([today, *earlier]).isoformat()
+        field.field.widget.attrs["max"] = min([today + MAX_SEARCH_AHEAD, *later]).isoformat()
+
+
+def check_trip_date_order(trip_forms):
+    """Add an error to any date before the one it follows. True if all are fine.
+
+    Forms must already be validated, and in travel order.
+    """
+    in_order = True
+    previous = None
+    for form in trip_forms:
+        for name in TRIP_DATE_FIELDS:
+            date = form.cleaned_data.get(name)
+            if not date:
+                continue
+            if previous and date < previous:
+                form.add_error(name, f"Date can't be before {previous:%d/%m/%Y}, the date before it in your trip.")
+                in_order = False
+            else:
+                previous = date
+    return in_order
 
 
 class ProfileForm(forms.ModelForm):
@@ -105,7 +165,7 @@ class OneWayForm(forms.Form):
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
         widget=forms.TextInput(attrs={
-        "hx-get": "/api/airports/search",
+        "hx-post": "/api/airports/search",
         "hx-trigger": "keyup changed delay:300ms",
         "hx-target": "#departure-results",
     }))
@@ -116,7 +176,7 @@ class OneWayForm(forms.Form):
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
         widget=forms.TextInput(attrs={
-        "hx-get": "/api/airports/search",
+        "hx-post": "/api/airports/search",
         "hx-trigger": "keyup changed delay:300ms",
         "hx-target": "#arrival-results",
     }))
@@ -129,7 +189,7 @@ class OneWayForm(forms.Form):
         required=True,
         label="Leaving date",
         input_formats=["%Y-%m-%d"],
-        help_text="YYYY-MM-DD eg. 2000-04-06",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs=DATE_PICKER_ATTRS),
         validators=[_validate_search_date],
     )
     # --- Filters ---
@@ -163,7 +223,7 @@ class ReturnForm(forms.Form):
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
         widget=forms.TextInput(attrs={
-        "hx-get": "/api/airports/search",
+        "hx-post": "/api/airports/search",
         "hx-trigger": "keyup changed delay:300ms",
         "hx-target": "#departure-results",
     }))
@@ -174,7 +234,7 @@ class ReturnForm(forms.Form):
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
         widget=forms.TextInput(attrs={
-        "hx-get": "/api/airports/search",
+        "hx-post": "/api/airports/search",
         "hx-trigger": "keyup changed delay:300ms",
         "hx-target": "#arrival-results",
     }))
@@ -187,14 +247,14 @@ class ReturnForm(forms.Form):
         required=True,
         label="Leaving date",
         input_formats=["%Y-%m-%d"],
-        help_text="YYYY-MM-DD eg. 2000-04-06",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs=DATE_PICKER_ATTRS),
         validators=[_validate_search_date],
     )
     return_date = forms.DateField(
         required=True,
         label="Return date",
         input_formats=["%Y-%m-%d"],
-        help_text="YYYY-MM-DD eg. 2000-04-06",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs=DATE_PICKER_ATTRS),
         validators=[_validate_search_date],
     )
     # --- Filters ---
@@ -226,6 +286,15 @@ class ReturnForm(forms.Form):
         validators=[LAYOVER_DURATION_VALIDATOR],
     )
 
+class AmountOfStopsForm(forms.Form):
+    amount_of_stops = forms.TypedChoiceField(
+        required=True,
+        coerce=int,
+        choices=((1, "1"), (2, "2"), (3, "3")),
+        label="Amount of stops",
+        help_text="how many stops you want",
+    )
+
 class MultiCityMainForm(forms.Form):
     departure_id = forms.CharField(
         required=True,
@@ -234,7 +303,7 @@ class MultiCityMainForm(forms.Form):
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
         widget=forms.TextInput(attrs={
-        "hx-get": "/api/airports/search",
+        "hx-post": "/api/airports/search",
         "hx-trigger": "keyup changed delay:300ms",
         "hx-target": "#departure-results",
     }))
@@ -247,15 +316,8 @@ class MultiCityMainForm(forms.Form):
         required=True,
         label="Leaving date",
         input_formats=["%Y-%m-%d"],
-        help_text="YYYY-MM-DD eg. 2000-04-06",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs=DATE_PICKER_ATTRS),
         validators=[_validate_search_date],
-    )
-    amount_of_stops = forms.IntegerField(
-        min_value=1,
-        max_value=3,
-        required=True,
-        label="Amount of stops",
-        help_text="how many stops you want",
     )
     return_time_range = forms.CharField(
         required=False,
@@ -275,7 +337,7 @@ class MultiCityInfo(forms.Form):
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
         widget=forms.TextInput(attrs={
-        "hx-get": "/api/airports/search",
+        "hx-post": "/api/airports/search",
         "hx-trigger": "keyup changed delay:300ms",
         "hx-target": "next .departure-results",
     }))
@@ -283,7 +345,7 @@ class MultiCityInfo(forms.Form):
         required=True,
         label="Departure date for the next leg",
         input_formats=["%Y-%m-%d"],
-        help_text="YYYY-MM-DD eg. 2000-04-06",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs=DATE_PICKER_ATTRS),
         validators=[_validate_search_date],
     )
     outbound_time_range = forms.CharField(

@@ -1,53 +1,20 @@
-{% extends "wayfare/main.html" %}
-{% block title %}One-Way Flight Search{% endblock %}
-{% block content %}
-  <form method="post">
+<h2>One-way trip</h2>
+<form id="trip-form" method="post" action="{% url 'form_validate' %}">
     {% csrf_token %}
+    <input type="hidden" name="type" value="{{ trip_type }}">
+    {{ trip_form.non_field_errors }}
 
-    {{ form.non_field_errors }}
-
-    <p>
-      {{ form.departure_id.label_tag }} {{ form.departure_id }}
-      <small>{{ form.departure_id.help_text }}</small>
-      {{ form.departure_id.errors }}
-    </p>
+    <div>{{ trip_form.departure_id.as_field_group }}</div>
     <div id="departure-results"></div>
 
-    <p>
-      {{ form.arrival_id.label_tag }} {{ form.arrival_id }}
-      <small>{{ form.arrival_id.help_text }}</small>
-      {{ form.arrival_id.errors }}
-    </p>
+    <div>{{ trip_form.arrival_id.as_field_group }}</div>
     <div id="arrival-results"></div>
 
-    <p>
-      {{ form.travel_class.label_tag }} {{ form.travel_class }}
-      {{ form.travel_class.errors }}
-    </p>
-
-    <p>
-      {{ form.outbound_date.label_tag }} {{ form.outbound_date }}
-      <small>{{ form.outbound_date.help_text }}</small>
-      {{ form.outbound_date.errors }}
-    </p>
-
-    <p>
-      {{ form.layovers.label_tag }} {{ form.layovers }}
-      {{ form.layovers.errors }}
-    </p>
-
-    <p>
-      {{ form.outbound_time_range.label_tag }} {{ form.outbound_time_range }}
-      <small>{{ form.outbound_time_range.help_text }}</small>
-      {{ form.outbound_time_range.errors }}
-    </p>
-
-    <p>
-      {{ form.layover_duration.label_tag }} {{ form.layover_duration }}
-      <small>{{ form.layover_duration.help_text }}</small>
-      {{ form.layover_duration.errors }}
-    </p>
+    <div>{{ trip_form.travel_class.as_field_group }}</div>
+    <div>{{ trip_form.outbound_date.as_field_group }}</div>
+    <div>{{ trip_form.layovers.as_field_group }}</div>
+    <div>{{ trip_form.outbound_time_range.as_field_group }}</div>
+    <div>{{ trip_form.layover_duration.as_field_group }}</div>
 
     <button type="submit">Search</button>
-  </form>
-{% endblock %}
+</form>

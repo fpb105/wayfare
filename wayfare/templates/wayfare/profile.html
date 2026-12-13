@@ -1,36 +1,17 @@
-{% extends "wayfare/main.html" %}
-
-{% block navbar %}
-  <nav class="navbar navbar-expand-lg navbar-light bg-light">
-    <div class="container-fluid">
-      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navMenu">
-        <span class="navbar-toggler-icon"></span>
-      </button>
-    <div class="collapse navbar-collapse" id="navMenu">
-      <ul class="navbar-nav ms-auto">
-        <li class="nav-item">
-          <a class="nav-link" href="{% url 'edit_profile' %}">Edit Profile</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link" href="{% url 'search' %}">Search</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link" href="{% url 'chat' %}">Chat</a>
-        </li>
-      </ul>
-    </div>
-    </div>
-  </nav>
-{% endblock %}
+{% extends "wayfare/base.html" %}
 
 {% block title %}Your profile{% endblock %}
-{% block content %}
-  <p>Travel type: {{ Type }}</p>
 
-  <p>Interests:</p>
-  <ul>
-    {% for i in Intrests %}
-      <li>{{ i.intrests }}</li>
-    {% endfor %}
-  </ul>
+{% block content %}
+<h1>Your profile</h1>
+<dl>
+    <dt>Email</dt>
+    <dd>{{ user.email }}</dd>
+
+    <dt>Travel type</dt>
+    <dd>{{ profile.get_type_display|default:"Not set" }}</dd>
+
+    <dt>Interests</dt>
+    <dd>{{ profile.intrests.all|join:", "|default:"None chosen" }}</dd>
+</dl>
 {% endblock %}

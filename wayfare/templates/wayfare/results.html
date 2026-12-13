@@ -1,37 +1,8 @@
-{% extends "wayfare/main.html" %}
-{% block title %}Flight Results{% endblock %}
-{% block extra_head %}
-  {% if waiting %}
-    {# Shows the last column as "Loading…", then asks flight_results for its data. #}
-    {# No #latest with one column: after a refresh this is already the current URL, and adding a fragment would only scroll instead of loading. #}
-    {% with last=columns|last %}
-      <meta http-equiv="refresh" content="0;url={% url 'results' pk=last.pk %}{% if columns|length > 1 %}#latest{% endif %}">
-    {% endwith %}
-  {% endif %}
-{% endblock %}
+{% extends "wayfare/base.html" %}
+
+{% block title %}Flights{% endblock %}
+
 {% block content %}
-<h1>Flight Results</h1>
-
-<div class="container-fluid">
-  <div class="d-flex flex-nowrap overflow-x-auto">
-    {% for response in columns %}
-      <div {% if forloop.last %}id="latest"{% endif %} class="flex-shrink-0 me-3" style="width: 320px;">
-        <h5>{% if forloop.first %}Search results{% else %}Step {{ forloop.counter }}{% endif %}</h5>
-        <div style="max-height: 70vh; overflow-y: auto;">
-          {% if waiting and forloop.last %}
-            <p class="text-muted">Loading…</p>
-          {% elif response.data is None %}
-            <p class="text-danger">Something went wrong while loading flights. Refresh the page to try again.</p>
-          {% else %}
-            {% include "wayfare/_flight_boxes.html" with response=response %}
-          {% endif %}
-        </div>
-      </div>
-    {% endfor %}
-  </div>
-</div>
-
-<style>
-  .flight_s.selected { background-color: #d4edda; border-color: #28a745; }
-</style>
+<h1>Flights</h1>
+{% include "wayfare/flights.html" %}
 {% endblock %}

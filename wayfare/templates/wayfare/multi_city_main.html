@@ -1,35 +1,32 @@
-{% extends "wayfare/main.html" %}
-{% block title %}Multi-City Flight Search{% endblock %}
-{% block content %}
-  <form method="post">
+<h2>Multi-city trip</h2>
+{% include "wayfare/amount_of_stops.html" %}
+<form id="trip-form" method="post" action="{% url 'form_validate' %}">
     {% csrf_token %}
+    <input type="hidden" name="type" value="{{ trip_type }}">
+    <input type="hidden" name="amount_of_stops" value="{{ amount_of_stops }}">
+    {{ trip_form.non_field_errors }}
 
-    {{ form.non_field_errors }}
-
-    <p>
-      {{ form.departure_id.label_tag }} {{ form.departure_id }}
-      <small>{{ form.departure_id.help_text }}</small>
-      {{ form.departure_id.errors }}
-    </p>
+    <div>{{ trip_form.departure_id.as_field_group }}</div>
     <div id="departure-results"></div>
 
-    <p>
-      {{ form.travel_class.label_tag }} {{ form.travel_class }}
-      {{ form.travel_class.errors }}
-    </p>
+    <div>{{ trip_form.travel_class.as_field_group }}</div>
+    <div>{{ trip_form.outbound_date.as_field_group }}</div>
+    <div>{{ trip_form.return_time_range.as_field_group }}</div>
 
-    <p>
-      {{ form.outbound_date.label_tag }} {{ form.outbound_date }}
-      <small>{{ form.outbound_date.help_text }}</small>
-      {{ form.outbound_date.errors }}
-    </p>
+    {{ stop_formset.management_form }}
+    {{ stop_formset.non_form_errors }}
+    {% for stop_form in stop_formset %}
+    <fieldset>
+        <legend>Stop {{ forloop.counter }}</legend>
+        {{ stop_form.non_field_errors }}
 
-    <p>
-      {{ form.amount_of_stops.label_tag }} {{ form.amount_of_stops }}
-      <small>{{ form.amount_of_stops.help_text }}</small>
-      {{ form.amount_of_stops.errors }}
-    </p>
+        <div>{{ stop_form.stop_id.as_field_group }}</div>
+        <div id="stop-{{ forloop.counter }}-results" class="departure-results"></div>
 
-    <button type="submit">Continue</button>
-  </form>
-{% endblock %}
+        <div>{{ stop_form.outbound_date.as_field_group }}</div>
+        <div>{{ stop_form.outbound_time_range.as_field_group }}</div>
+    </fieldset>
+    {% endfor %}
+
+    <button type="submit">Search</button>
+</form>

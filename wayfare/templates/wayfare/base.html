@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Wayfare{% endblock %}</title>
+    <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
+    <style>
+        /* Space between form fields */
+        form > div, form > p, fieldset > div { margin: 1.25rem 0; }
+    </style>
+</head>
+<body>
+    <header>
+        <nav>
+            <a href="{% url 'search' %}">Search</a>
+            <a href="{% url 'profile' %}">Profile</a>
+            <a href="{% url 'edit_profile' %}">Edit profile</a>
+        </nav>
+    </header>
+
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

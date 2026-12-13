@@ -1,0 +1,14 @@
+<ul>
+    {% for airport in airports %}
+    <li>
+        <button type="button"
+                hx-post="{% url 'search' %}"
+                hx-vals='{"picked_field": "{{ field_name|escapejs }}", "picked_code": "{{ airport.code|escapejs }}"}'
+                hx-target="closest form"
+                hx-select="#trip-form"
+                hx-swap="outerHTML">
+            {{ airport.code }} — {{ airport.name }}{% if airport.city %} — {{ airport.city }}{% endif %}
+        </button>
+    </li>
+    {% endfor %}
+</ul>

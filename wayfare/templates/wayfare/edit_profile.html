@@ -1,11 +1,12 @@
-{% extends "wayfare/main.html" %}
-{% block title %}Your profile{% endblock %}
-{% block content %}
-  <h1>Your profile</h1>
+{% extends "wayfare/base.html" %}
 
-  <form method="post">
+{% block title %}Your details{% endblock %}
+
+{% block content %}
+<h1>Your details</h1>
+<form method="post">
     {% csrf_token %}
     {{ form.as_p }}
     <button type="submit">Save</button>
-  </form>
+</form>
 {% endblock %}

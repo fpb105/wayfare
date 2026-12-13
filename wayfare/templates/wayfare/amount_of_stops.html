@@ -1,0 +1,6 @@
+<form method="post" action="{% url 'search' %}" onchange="this.submit()">
+    {% csrf_token %}
+    <input type="hidden" name="type" value="{{ trip_type }}">
+    {{ stops_form.as_p }}
+    <noscript><button type="submit">Continue</button></noscript>
+</form>

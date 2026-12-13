@@ -1,16 +1,5 @@
-{% extends "wayfare/main.html" %}
-{% block title %}Trip Type{% endblock %}
-{% block content %}
-  <form method="post">
+<form method="post" action="{% url 'search' %}" onchange="this.submit()">
     {% csrf_token %}
-
-    {{ form.non_field_errors }}
-
-    <p>
-      {{ form.type.label_tag }} {{ form.type }}
-      {{ form.type.errors }}
-    </p>
-
-    <button type="submit">Continue</button>
-  </form>
-{% endblock %}
+    {{ form.as_p }}
+    <noscript><button type="submit">Continue</button></noscript>
+</form>
