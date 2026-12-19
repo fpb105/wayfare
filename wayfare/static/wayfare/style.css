@@ -1,0 +1,385 @@
+/* ---------- Colours and sizes used everywhere ---------- */
+:root {
+    --brand: #2563eb;
+    --brand-dark: #1e3a8a;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #d1d5db;
+    --bg: #f3f5fa;
+    --card: #ffffff;
+    --danger: #dc2626;
+    --book: #059669;
+    --book-dark: #047857;
+    --book-light: #ecfdf5;
+    --radius: 10px;
+    --shadow: 0 1px 3px rgb(0 0 0 / 0.08), 0 4px 12px rgb(0 0 0 / 0.05);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+    color: var(--text);
+    background: var(--bg);
+}
+
+a {
+    color: var(--brand);
+}
+
+h1, h2 {
+    line-height: 1.2;
+    margin-top: 0;
+}
+
+/* ---------- Header ---------- */
+header {
+    background: linear-gradient(90deg, var(--brand-dark), var(--brand));
+    color: white;
+    box-shadow: var(--shadow);
+}
+
+.header-inner {
+    max-width: 60rem;
+    margin: 0 auto;
+    padding: 0.9rem 1.5rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.brand {
+    color: white;
+    font-size: 1.35rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-decoration: none;
+}
+
+nav {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+}
+
+nav > a,
+nav summary {
+    color: white;
+    text-decoration: none;
+    font-weight: 500;
+    cursor: pointer;
+    opacity: 0.9;
+}
+
+nav > a:hover,
+nav summary:hover {
+    opacity: 1;
+}
+
+/* Profile dropdown: the list floats over the page so opening it doesn't move the nav */
+nav details {
+    position: relative;
+}
+
+nav summary {
+    list-style: none;
+}
+
+nav summary::-webkit-details-marker {
+    display: none;
+}
+
+nav summary::after {
+    content: " ▾";
+    font-size: 0.8em;
+}
+
+nav details > ul {
+    position: absolute;
+    top: calc(100% + 0.6rem);
+    right: 0;
+    margin: 0;
+    padding: 0.4rem 0;
+    list-style: none;
+    white-space: nowrap;
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.15);
+    z-index: 10;
+}
+
+nav details > ul a {
+    display: block;
+    padding: 0.45rem 1.1rem;
+    color: var(--text);
+    text-decoration: none;
+}
+
+nav details > ul a:hover {
+    background: var(--bg);
+}
+
+/* ---------- Page content ---------- */
+main,
+.messages {
+    width: min(60rem, 100% - 2rem);
+    margin: 2rem auto;
+    padding: 2rem;
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.messages {
+    margin-bottom: -1rem;
+    padding: 0.8rem 1.2rem;
+    list-style: none;
+    border-left: 4px solid var(--brand);
+}
+
+/* ---------- Forms ---------- */
+label,
+legend {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+/* Red star after required fields' labels. Django forms mark them with
+   class="required"; allauth's forms put required on the input instead. */
+label.required::after,
+legend.required::after,
+:has(> [required]) > label::after {
+    content: " *";
+    color: var(--danger);
+}
+
+input:not([type="checkbox"], [type="radio"], [type="hidden"]),
+select,
+textarea {
+    width: 100%;
+    max-width: 28rem;
+    padding: 0.55rem 0.75rem;
+    font: inherit;
+    color: inherit;
+    background: white;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+    outline: none;
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px rgb(37 99 235 / 0.2);
+}
+
+/* Checkbox lists (e.g. interests) */
+input[type="checkbox"],
+input[type="radio"] {
+    accent-color: var(--brand);
+    margin-right: 0.4rem;
+}
+
+label:has(> input[type="checkbox"]),
+label:has(> input[type="radio"]) {
+    font-weight: normal;
+}
+
+form > div,
+form > p,
+fieldset > div {
+    margin: 0 0 1.1rem;
+}
+
+.helptext {
+    display: block;
+    color: var(--muted);
+    font-size: 0.875rem;
+    margin-bottom: 0.3rem;
+}
+
+.helptext ul {
+    margin: 0.3rem 0 0;
+    padding-left: 1.2rem;
+}
+
+.errorlist {
+    margin: 0 0 0.4rem;
+    padding: 0;
+    list-style: none;
+    color: var(--danger);
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+fieldset {
+    margin: 0 0 1.5rem;
+    padding: 1rem 1.25rem 0.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+legend {
+    padding: 0 0.4rem;
+}
+
+/* ---------- Buttons ---------- */
+button {
+    font: inherit;
+    padding: 0.6rem 1.4rem;
+    color: white;
+    background: var(--brand);
+    border: none;
+    border-radius: 8px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+button:hover {
+    background: var(--brand-dark);
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Lists of clickable results (airports, flights, tickets) look like cards */
+li > button,
+li > form > button {
+    width: 100%;
+    text-align: left;
+    font-weight: normal;
+    color: var(--text);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 0.8rem 1rem;
+}
+
+li > button:hover:not(:disabled),
+li > form > button:hover:not(:disabled) {
+    background: var(--card);
+    border-color: var(--brand);
+    box-shadow: var(--shadow);
+}
+
+main ul:has(> li > button, > li > form > button) {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr); /* lets cards shrink on small screens */
+    gap: 0.6rem;
+}
+
+/* ---------- Flight results ----------
+   flights.html puts each flight in a button: the first line is the price and
+   total time, then one line per flight and layover. */
+ul[hx-headers] > li > button {
+    line-height: 1.7;
+}
+
+/* The price line */
+ul[hx-headers] > li > button::first-line {
+    font-size: 1.15rem;
+    font-weight: 700;
+}
+
+ul[hx-headers] > li > button::after {
+    content: "Choose this flight →";
+    display: block;
+    margin-top: 0.4rem;
+    text-align: right;
+    font-weight: 600;
+    color: var(--brand);
+}
+
+ul[hx-headers] > li > button:disabled::after {
+    content: "Can't be picked";
+    color: var(--muted);
+}
+
+/* The flights picked after this one show indented below it */
+.next-flights:not(:empty) {
+    margin: 0.6rem 0 0.4rem 1rem;
+    padding-left: 1rem;
+    border-left: 3px solid #c7d2fe;
+}
+
+/* ---------- Booking options: green, so they stand out from flights ---------- */
+ul:has(> li > form)::before {
+    content: "Book this trip";
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--book-dark);
+}
+
+li > form > button {
+    line-height: 1.6;
+    background: var(--book-light);
+    border: 2px solid #a7f3d0;
+}
+
+li > form > button::first-line {
+    font-weight: 700;
+}
+
+li > form > button:hover:not(:disabled) {
+    background: var(--book-light);
+    border-color: var(--book);
+}
+
+/* A "Book" button inside each card; the site opens in a new tab */
+li > form > button::after {
+    content: "Book ↗";
+    display: block;
+    width: fit-content;
+    margin: 0.5rem 0 0 auto;
+    padding: 0.4rem 1.1rem;
+    font-weight: 600;
+    color: white;
+    background: var(--book);
+    border-radius: 8px;
+}
+
+li > form > button:hover:not(:disabled)::after {
+    background: var(--book-dark);
+}
+
+li > form > button:disabled::after {
+    content: "No booking link";
+    background: var(--muted);
+}
+
+/* ---------- Small screens ---------- */
+@media (max-width: 600px) {
+    main {
+        padding: 1.25rem 1rem;
+    }
+
+    .header-inner {
+        padding: 0.9rem 1rem;
+    }
+
+    .next-flights:not(:empty) {
+        margin-left: 0;
+        padding-left: 0.6rem;
+    }
+}
+
+/* ---------- Profile page ---------- */
+dt {
+    font-weight: 600;
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+dd {
+    margin: 0 0 1rem;
+}

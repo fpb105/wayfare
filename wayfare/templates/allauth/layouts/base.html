@@ -1,0 +1,9 @@
+{% extends "wayfare/base.html" %}
+{% comment %}
+Overrides allauth's own layout so its pages (sign in, sign up, email,
+password, two-factor) render inside the site's base page and its nav.
+{% endcomment %}
+
+{% block title %}{% block head_title %}{% endblock head_title %} | Wayfare{% endblock title %}
+
+{% block content %}{% endblock content %}

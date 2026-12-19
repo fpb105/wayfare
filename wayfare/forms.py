@@ -138,7 +138,12 @@ def check_trip_date_order(trip_forms):
     return in_order
 
 
-class ProfileForm(forms.ModelForm):
+class RequiredLabelMixin:
+    # Adds class="required" to required fields' labels; style.css puts a * after them.
+    required_css_class = "required"
+
+
+class ProfileForm(RequiredLabelMixin, forms.ModelForm):
     class Meta:
             model = Profile
             fields = ['intrests', 'type']
@@ -149,18 +154,18 @@ class ProfileForm(forms.ModelForm):
                 'type': "Travel type",
             }
 
-class TripTypeForm(forms.Form):
+class TripTypeForm(RequiredLabelMixin, forms.Form):
     type = forms.ChoiceField(
         required=True,
         label="Trip type",
         choices=(TRAVEL_TYPE_CHOICES)
     )
 
-class OneWayForm(forms.Form):
+class OneWayForm(RequiredLabelMixin, forms.Form):
     # --- Core route/date fields ---
     departure_id = forms.CharField(
         required=True,
-        label="From: ",
+        label="From",
         help_text="Departure airport",
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
@@ -171,7 +176,7 @@ class OneWayForm(forms.Form):
     }))
     arrival_id = forms.CharField(
         required=True,
-        label="To:",
+        label="To",
         help_text="Destination Airport",
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
@@ -214,11 +219,11 @@ class OneWayForm(forms.Form):
         validators=[LAYOVER_DURATION_VALIDATOR],
     )
 
-class ReturnForm(forms.Form):
+class ReturnForm(RequiredLabelMixin, forms.Form):
     # --- Core route/date fields ---
     departure_id = forms.CharField(
         required=True,
-        label="From: ",
+        label="From",
         help_text="Departure airport",
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
@@ -229,7 +234,7 @@ class ReturnForm(forms.Form):
     }))
     arrival_id = forms.CharField(
         required=True,
-        label="To:",
+        label="To",
         help_text="Destination Airport",
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
@@ -286,7 +291,7 @@ class ReturnForm(forms.Form):
         validators=[LAYOVER_DURATION_VALIDATOR],
     )
 
-class AmountOfStopsForm(forms.Form):
+class AmountOfStopsForm(RequiredLabelMixin, forms.Form):
     amount_of_stops = forms.TypedChoiceField(
         required=True,
         coerce=int,
@@ -295,10 +300,10 @@ class AmountOfStopsForm(forms.Form):
         help_text="how many stops you want",
     )
 
-class MultiCityMainForm(forms.Form):
+class MultiCityMainForm(RequiredLabelMixin, forms.Form):
     departure_id = forms.CharField(
         required=True,
-        label="From: ",
+        label="From",
         help_text="Departure airport",
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
@@ -327,12 +332,12 @@ class MultiCityMainForm(forms.Form):
         validators=[TIME_RANGE_VALIDATOR],
     )
 
-class MultiCityInfo(forms.Form):
+class MultiCityInfo(RequiredLabelMixin, forms.Form):
     # --- Multi-City ---
     #because i hate how everyone does it.
     stop_id = forms.CharField(
         required=True,
-        label="From: ",
+        label="From",
         help_text="Departure airport",
         max_length=AIRPORT_CODE_MAX_LENGTH,
         validators=[AIRPORT_CODE_VALIDATOR],
